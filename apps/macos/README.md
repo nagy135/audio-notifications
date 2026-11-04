@@ -1,7 +1,7 @@
 # Audio Notifications for macOS
 
 A native Swift app with a compact, standard macOS window. Opening a paired app starts listening to the existing
-notification server's `/v1/listen` WebSocket. It plays Kokoro Heart audio and falls
+notification server's `/v1/listen` WebSocket. It plays Kokoro Sarah audio and falls
 back to macOS English speech when generation or playback fails.
 
 ## Build and open

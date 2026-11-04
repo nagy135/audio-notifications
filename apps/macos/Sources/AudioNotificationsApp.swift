@@ -48,7 +48,7 @@ private struct ListenerCard: View {
                         if listener.listening { listener.stop() } else { listener.start() }
                     }
                     Toggle("Kokoro", isOn: $listener.useKokoro).toggleStyle(.checkbox)
-                        .help("Use Kokoro Heart with macOS speech as a fallback")
+                        .help("Use Kokoro Sarah with macOS speech as a fallback")
                     Spacer()
                     Text(listener.lastPlayback).font(.system(size: 10)).foregroundStyle(.secondary)
                 }

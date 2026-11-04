@@ -53,7 +53,7 @@ final class API {
 
     func audio(_ message: IncomingMessage, credentials: Credentials) async throws -> Data {
         var request = request(url: try Self.serverURL(credentials.url), path: "v1/speech",
-                              token: credentials.token, body: ["messageId": message.id, "voice": "af_heart"])
+                              token: credentials.token, body: ["messageId": message.id, "voice": "af_sarah"])
         request.timeoutInterval = min(35, max(0.1, message.expiresAt / 1000 - Date().timeIntervalSince1970))
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,

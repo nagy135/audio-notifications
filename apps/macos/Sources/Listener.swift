@@ -184,7 +184,7 @@ import Foundation
                         guard !message.expired else { await complete(message, status: "expired"); return }
                         activity = "Speaking · Kokoro"
                         try await output.playAudio(audio)
-                        lastPlayback = "Kokoro · Heart"
+                        lastPlayback = "Kokoro · Sarah"
                         played = true
                     } catch {
                         try Task.checkCancellation()
