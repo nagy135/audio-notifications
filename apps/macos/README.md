@@ -40,12 +40,16 @@ cause macOS to request Keychain access again.
 
 ## Controls and behavior
 
-- **Pause / Resume** stops or resumes the listener. Every launch starts listening.
+- **Pause listening / Resume listening** stops or resumes the listener. Command-Shift-P
+  does the same. Every launch starts listening.
 - **Kokoro** enables the server voice; turn it off to use macOS speech directly.
-- The gear opens pairing settings. **Done** returns to the status card.
+- The sliders button opens connection settings. **Cancel** or the close button
+  returns to notifications without changing the pairing.
 - The title-bar close button, Dock Quit, or Command-Q stops playback and quits.
 - The window uses normal stacking and can be minimized. It shows connection
-  status, the latest message, playback engine, and errors.
+  status, up to four lines of the latest message, playback engine, and errors.
+  Hover over a long message to read its full text. The layout follows the system
+  light or dark appearance and sizes to its content.
 - Network failures retry automatically with delays from one to thirty seconds.
   Wake from system sleep restarts the connection. Revocation or a replacement
   connection stops retries and displays an explanation.
