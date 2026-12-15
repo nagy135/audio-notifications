@@ -1,0 +1,37 @@
+import Svg, { Path } from 'react-native-svg';
+
+const paths = {
+  wave: 'M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4',
+  paused: 'M8 5v14m8-14v14',
+  settings:
+    'M10 2h4l.7 2.7 2.2 1.2 2.7-.7 2 3.5-2 2V13l2 2.1-2 3.6-2.7-.8-2.2 1.3L14 22h-4l-.8-2.8-2.2-1.3-2.7.8-2-3.6 2-2.1v-2.3l-2-2 2-3.5 2.7.7 2.2-1.2Z M15.4 12a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 1 1 6.8 0',
+  search: 'M20 20l-5-5 M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0',
+  thread:
+    'M6 3v12 M18 9a7 7 0 0 1-7 7H6 M8.7 18.5a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 1 1 5.4 0 M20.7 6a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 1 1 5.4 0',
+  close: 'M6 6l12 12M6 18L18 6',
+  up: 'M6 15l6-6 6 6',
+  down: 'M6 9l6 6 6-6',
+};
+
+export default function Icon({
+  name,
+  color = '#c6d0dc',
+  size = 21,
+}: {
+  name: keyof typeof paths;
+  color?: string;
+  size?: number;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        d={paths[name]}
+        stroke={color}
+        fill="none"
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}

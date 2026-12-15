@@ -13,10 +13,16 @@ Native macOS and Expo / React Native Android listeners with a persistent Node.js
 
 1. Install the signed APK and connect Tailscale on the phone.
 2. Enter the one-use pairing code. The prefilled server is `https://nixpi.tail6650cb.ts.net:8444`.
-3. Allow notifications and background listening (battery optimization exemption), then tap **Start listening**.
+3. Tap **Start listening** on the Messages screen and allow notifications. Open the gear for listener settings, including the battery optimization exemption and voice controls.
 4. Under **Primary voice**, Kokoro is enabled by default with **Heart**. Tap **Choose Kokoro voice** for ten American/British English voices, then preview while listening. Choices persist and apply to the next message. Turn Kokoro off to always use Android speech.
 5. Under **Android fallback voice**, tap **Choose Android voice** to browse and search the current Android speech engine’s available voices. Each voice shows its language and whether it needs internet. **Test selected voice** here deliberately tests Android speech. **Automatic** prefers an installed offline voice in your phone’s language (falling back to US English).
 6. Set media volume, then lock the phone. The persistent notification includes a Stop action.
+
+## Android message history
+
+Messages are grouped by the phone's local receipt date, then by thread ID. The most recently active thread comes first within each day, with its newest message at the top. Tap a thread heading to collapse it, tap a message for its full text and ID, or search by title, message text or thread ID. Messages without thread metadata remain separate.
+
+The listener saves incoming messages in an app-private SQLite database before speech completes. Replay uses the same message ID, so reconnects do not add another copy. Local voice tests are excluded. History stays on this installation until app data is cleared or the app is uninstalled, independently of server expiry. Upgrading imports the previous last spoken message if available, excluding the fixed voice test. Earlier messages cannot be reconstructed from receipts.
 
 Use **Android voice settings** to install voices or change the system speech engine, then return to the app to refresh the list. After changing engines, stop and start listening. If a saved voice is removed or belongs to another engine, the app falls back to automatic selection until that voice is available again or you choose another.
 
@@ -43,6 +49,7 @@ Node 22.13+ (Node 24 LTS recommended), npm, JDK 17, Android SDK 36 and build-too
 ```sh
 npm ci
 npm test
+npm test --workspace @audio-notifications/mobile
 npm run format:check
 npm run typecheck
 npm exec --workspace @audio-notifications/mobile -- eslint .
@@ -132,11 +139,17 @@ Producer/admin routes require the producer bearer token. `/v1/pair` is unauthent
 | POST | `/v1/pair` | `{code,name}` → deviceId + device token |
 | GET | `/v1/devices` | Paired devices and active connection flags |
 | DELETE | `/v1/devices/:id` | Revoke device and disconnect it |
-| POST | `/v1/messages` | `{text,ttlSeconds?,deviceId?}` → 202 + id and per-device receipts |
+| POST | `/v1/messages` | `{text,ttlSeconds?,deviceId?,threadId?,threadTitle?}` → 202 + id and per-device receipts |
 | GET | `/v1/messages/:id` | Message and per-device delivery statuses |
 | WS | `/v1/listen` | One queued message at a time; phone acknowledges TTS completion |
 | GET | `/v1/voices` | Kokoro availability and voice choices (device credential) |
 | POST | `/v1/speech` | `{messageId,voice?}` → WAV for that device’s unexpired queued message; `{preview:true,voice?}` speaks a fixed preview sentence |
+
+Send `threadId` and `threadTitle` together or omit both. Reuse a stable conversation ID (1–128 ASCII letters, digits, dots, underscores, colons or hyphens) and a single-line title (1–80 characters). The server includes both fields in message status and WebSocket deliveries. Only `text` is spoken. The helper uses `T3CODE_THREAD_ID` or `CODEX_THREAD_ID` when given a title without an explicit ID.
+
+```sh
+python3 skills/audio-notify/scripts/notify.py send 'Tests passed.' --thread-id build-42 --thread-title 'Android build'
+```
 
 Text is 1–2000 characters. Default TTL is 300 seconds; range 1–86400. Without deviceId, sends to all currently paired devices (409 if none). Newly paired devices do not receive previous broadcasts. `Idempotency-Key` prevents duplicate POSTs, with 409 for a reused key with different payload. Receipts and keys are retained seven days after expiry. Offline queues survive restarts; unexpired messages replay on reconnect. Delivery states are `queued`, `spoken`, `failed`, `expired`. Queued means accepted, not heard.
 

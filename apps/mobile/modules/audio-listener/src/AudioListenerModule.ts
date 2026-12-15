@@ -1,5 +1,10 @@
 import { requireNativeModule } from 'expo';
+export type HistoryMessage = {
+  seq: number; id: string; receivedAt: number; text: string;
+  threadId: string | null; threadTitle: string | null;
+};
 export type ListenerStatus = {
+  historyRevision: number;
   paired: boolean; running: boolean; state: string; lastText: string;
   lastAt: number; serverUrl: string; batteryExempt: boolean; speechEngine: string;
   speechBusy: boolean; useKokoro: boolean; kokoroVoice: string; lastVoice: string;
@@ -22,6 +27,7 @@ export default requireNativeModule<{
   voices(): Promise<VoiceCatalogue>;
   setVoice(engineId: string, name: string): Promise<void>;
   status(): ListenerStatus;
+  historySince(after: number): Promise<HistoryMessage[]>;
   pair(url: string, code: string): Promise<void>;
   start(): void; stop(): void; testSpeech(): void;
   batterySettings(): void; speechSettings(): void;

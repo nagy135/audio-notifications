@@ -1,11 +1,12 @@
 {
   "name": "@audio-notifications/mobile",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.mjs",
     "lint": "expo lint"
   },
   "dependencies": {
@@ -14,7 +15,8 @@
     "expo-system-ui": "~55.0.22",
     "react": "19.2.0",
     "react-native": "0.83.10",
-    "react-native-safe-area-context": "~5.6.2"
+    "react-native-safe-area-context": "~5.6.2",
+    "react-native-svg": "15.15.3"
   },
   "devDependencies": {
     "@types/react": "~19.2.2",

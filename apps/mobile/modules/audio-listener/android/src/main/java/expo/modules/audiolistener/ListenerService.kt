@@ -29,6 +29,7 @@ class ListenerService : Service() {
     @Volatile var state = "Stopped"
     @Volatile var speechEngine = ""
     @Volatile var speechBusy = false
+    const val PREVIEW_TEXT = "Audio notifications are ready. You can lock your phone and I will keep listening."
     private const val CHANNEL = "audio-listener"
     private const val NOTICE = 7001
     private const val TAG = "AudioListener"
@@ -115,7 +116,7 @@ class ListenerService : Service() {
       Store.prefs(this).edit().putBoolean("enabled", false).commit(); stopSelf(); return START_NOT_STICKY
     }
     if ((intent?.action == "TEST" || intent?.action == "TEST_FALLBACK") && active == null) {
-      active = JSONObject().put("id", "test-${System.currentTimeMillis()}").put("text", "Audio notifications are ready. You can lock your phone and I will keep listening.").put("expiresAt", System.currentTimeMillis() + 60000).put("local", true).put("androidOnly", intent.action == "TEST_FALLBACK")
+      active = JSONObject().put("id", "test-${System.currentTimeMillis()}").put("text", PREVIEW_TEXT).put("expiresAt", System.currentTimeMillis() + 60000).put("local", true).put("androidOnly", intent.action == "TEST_FALLBACK")
       speak()
     }
     return START_STICKY
@@ -165,6 +166,7 @@ class ListenerService : Service() {
             if (active?.optString("id") == id) return@post
             // The server sends one unacknowledged message at a time. A local voice test may still be playing.
             if (active != null) { ws.close(1000, "Busy; retry"); return@post }
+            MessageHistory.receive(this@ListenerService, m)
             active = m; speak()
           } catch (_: Exception) { update("Invalid server message"); ws.close(1008, "Invalid message") }
         } }

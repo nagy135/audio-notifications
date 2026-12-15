@@ -51,9 +51,10 @@ class AudioListenerModule : Module() {
     }
     Function("setUseKokoro") { enabled: Boolean -> Store.prefs(context).edit().putBoolean("useKokoro", enabled).commit() }
     OnDestroy { Handler(Looper.getMainLooper()).post { voiceDiscovery?.destroy(); voiceDiscovery = null } }
+    AsyncFunction("historySince") { after: Double -> MessageHistory.since(context, after.toLong()) }
     Function("status") {
       val p = Store.prefs(context)
-      mapOf("paired" to p.contains("token"), "running" to ListenerService.running,
+      mapOf("historyRevision" to MessageHistory.revision, "paired" to p.contains("token"), "running" to ListenerService.running,
         "speechBusy" to ListenerService.speechBusy, "useKokoro" to p.getBoolean("useKokoro", true),
         "kokoroVoice" to p.getString("kokoroVoice", "af_heart"), "lastVoice" to p.getString("lastVoice", ""),
         "state" to ListenerService.state, "speechEngine" to ListenerService.speechEngine, "lastText" to p.getString("lastText", ""),

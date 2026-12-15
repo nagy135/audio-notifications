@@ -1,0 +1,56 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { dateLabel, dayOf, timeline } from '../history.ts';
+
+const today = new Date(2026, 11, 15, 14).getTime();
+const earlier = new Date(2026, 11, 1, 14).getTime();
+function message(seq, threadId, receivedAt = today, text = 'Test') {
+  return { seq, id: String(seq), threadId, threadTitle: threadId ? 'Build' : null, receivedAt, text };
+}
+
+const sample = [message(4, 'first'), message(3, 'second'), message(2, 'first'), message(1, 'first', earlier)];
+const ids = (section) => section.data.filter((row) => row.kind === 'message').map((row) => row.message.seq);
+
+test('interleaved threads with identical titles reorder as groups, with stable colours', () => {
+  const [day, old] = timeline(sample, '', new Set());
+  assert.deepEqual(ids(day), [4, 2, 3]);
+  assert.deepEqual(ids(old), [1]);
+  const [updated] = timeline([message(5, 'second'), ...sample], '', new Set());
+  assert.deepEqual(ids(updated), [5, 3, 4, 2]);
+  assert.equal(updated.data[0].thread.color, day.data[3].thread.color);
+  assert.equal(day.data[0].thread.color, old.data[0].thread.color);
+  assert.notEqual(day.data[0].thread.color, updated.data[0].thread.color);
+  assert.deepEqual(
+    day.data.slice(1, 3).map((r) => [r.first, r.last]),
+    [
+      [true, false],
+      [false, true],
+    ],
+  );
+});
+
+test('collapsing a thread affects only that day, search includes hidden messages', () => {
+  const key = timeline(sample, '', new Set())[0].data[0].key;
+  const collapsed = new Set([key]);
+  const [day, old] = timeline(sample, '', collapsed);
+  assert.deepEqual(ids(day), [3]);
+  assert.deepEqual(ids(old), [1]);
+  assert.deepEqual(ids(timeline(sample, ' Build ', collapsed)[0]), [4, 2, 3]);
+  assert.deepEqual(ids(timeline(sample, 'FIRST', collapsed)[0]), [4, 2]);
+  assert.deepEqual(timeline(sample, 'missing', collapsed), []);
+});
+
+test('unthreaded messages stay independent and searchable', () => {
+  const input = [message(2, null), message(1, null, today, 'Another notification')];
+  const [day] = timeline(input, '', new Set());
+  assert.ok(day.data.every((row) => row.kind === 'message' && row.first && row.last));
+  assert.deepEqual(ids(timeline(input, 'another', new Set())[0]), [1]);
+});
+
+test('local dates show age across midnight, daylight saving changes and years', () => {
+  assert.equal(dateLabel(earlier, dayOf(today)).age, '2 weeks ago');
+  assert.equal(dateLabel(today, dayOf(today)).age, 'Today');
+  const end = new Date(2026, 9, 25, 0, 1).getTime();
+  assert.equal(dateLabel(end, dayOf(new Date(2026, 9, 26, 23).getTime())).age, 'Yesterday');
+  assert.match(dateLabel(today, dayOf(new Date(2027, 0, 1).getTime())).exact, /2026/);
+});
