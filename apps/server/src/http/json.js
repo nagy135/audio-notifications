@@ -4,6 +4,7 @@ const MAX_BODY_BYTES = 8192;
 
 export async function readJson(req) {
   let raw = '';
+  req.setEncoding('utf8');
   for await (const chunk of req) {
     raw += chunk;
     if (Buffer.byteLength(raw) > MAX_BODY_BYTES) {

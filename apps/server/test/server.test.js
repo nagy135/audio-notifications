@@ -702,3 +702,56 @@ test('Kokoro does not return audio if a message expires during generation', asyn
     410,
   );
 });
+
+test('thread details travel with each delivery, survive retries and stay out of speech', async (t) => {
+  const { api, pair, listen, app } = await setup(t);
+  const device = await pair();
+  const thread = { threadId: 'job:a.1-2', threadTitle: 'Žilina build' };
+  const payload = { text: 'Ready.', ...thread };
+  const headers = { 'Idempotency-Key': 'threaded' };
+  const first = await api('/v1/messages', payload, headers);
+  assert.equal(first.status, 202);
+  assert.equal(first.body.threadTitle, thread.threadTitle);
+  assert.equal(
+    (await api('/v1/messages', payload, headers)).body.id,
+    first.body.id,
+  );
+  for (const changes of [{ threadId: 'b' }, { threadTitle: 'another' }]) {
+    assert.equal(
+      (await api('/v1/messages', { ...payload, ...changes }, headers)).status,
+      409,
+    );
+  }
+  for (const changes of [
+    { threadId: undefined },
+    { threadTitle: undefined },
+    { threadId: 3 },
+    { threadId: ' ' },
+    { threadTitle: '\n' },
+    { threadTitle: 'x'.repeat(81) },
+    { threadId: 'x'.repeat(129) },
+  ]) {
+    assert.equal(
+      (await api('/v1/messages', { ...payload, ...changes })).status,
+      400,
+    );
+  }
+  const b = { ...payload, threadId: 'other', threadTitle: 'Other' };
+  const c = { ...payload, text: 'Next.' };
+  for (const item of [b, c]) await api('/v1/messages', item);
+  const client = listen(device);
+  await client.next();
+  for (const item of [payload, b, c]) {
+    const { id, text, threadId, threadTitle } = await client.next();
+    assert.deepEqual({ text, threadId, threadTitle }, item);
+    const status = (await api('/v1/messages/' + id)).body;
+    assert.equal(status.threadId, threadId);
+    assert.equal(status.threadTitle, threadTitle);
+    client.ws.send(JSON.stringify({ type: 'ack', id, status: 'spoken' }));
+  }
+  app.db.prepare('DELETE FROM messages WHERE id=?').run(first.body.id);
+  assert.equal(
+    app.db.prepare('SELECT count(*) AS n FROM message_threads').get().n,
+    2,
+  );
+});

@@ -26,6 +26,11 @@ export function openDatabase(path) {
       idempotency_key TEXT UNIQUE,
       payload_hash TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS message_threads (
+      message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+      thread_id TEXT NOT NULL,
+      thread_title TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS deliveries (
       message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
       device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,

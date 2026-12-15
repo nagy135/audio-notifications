@@ -3,7 +3,10 @@ import { hash } from '../lib/auth.js';
 import { httpError } from '../lib/errors.js';
 import { transaction } from '../storage/database.js';
 
-function validateMessage({ text, deviceId, ttlSeconds }, key) {
+function validateMessage(
+  { text, deviceId, ttlSeconds, threadId, threadTitle },
+  key,
+) {
   if (typeof text !== 'string' || !text.trim() || text.length > 2000) {
     throw httpError(400, 'text must contain 1–2000 characters');
   }
@@ -12,6 +15,28 @@ function validateMessage({ text, deviceId, ttlSeconds }, key) {
   }
   if (deviceId !== undefined && typeof deviceId !== 'string') {
     throw httpError(400, 'deviceId must be a string');
+  }
+  if (threadId !== undefined || threadTitle !== undefined) {
+    if (
+      typeof threadId !== 'string' ||
+      !/^[a-zA-Z0-9._:-]{1,128}$/.test(threadId)
+    ) {
+      throw httpError(
+        400,
+        'Expected a threadId of 1–128 identifier characters',
+      );
+    }
+    if (
+      typeof threadTitle !== 'string' ||
+      !threadTitle.trim() ||
+      threadTitle.length > 80 ||
+      /[\x00-\x1f\x7f]/.test(threadTitle)
+    ) {
+      throw httpError(
+        400,
+        'Expected a single-line threadTitle of 1–80 characters',
+      );
+    }
   }
   if (
     key !== undefined &&
@@ -25,7 +50,10 @@ export function createMessageService({ db, now, delivery }) {
   function get(id) {
     delivery.expire();
     const message = db
-      .prepare('SELECT id,text,created_at,expires_at FROM messages WHERE id=?')
+      .prepare(
+        `SELECT id,text,created_at,expires_at,thread_id AS threadId,thread_title AS threadTitle
+                FROM messages LEFT JOIN message_threads ON message_id=id WHERE id=?`,
+      )
       .get(id);
     if (!message) throw httpError(404, 'Message not found');
     const deliveries = db
@@ -36,11 +64,15 @@ export function createMessageService({ db, now, delivery }) {
     return { ...message, deliveries };
   }
 
-  function send({ text, deviceId, ttlSeconds = 300 }, key) {
-    validateMessage({ text, deviceId, ttlSeconds }, key);
-    const fingerprint = hash(
-      JSON.stringify([text.trim(), deviceId ?? null, ttlSeconds]),
-    );
+  function send(
+    { text, deviceId, ttlSeconds = 300, threadId, threadTitle },
+    key,
+  ) {
+    validateMessage({ text, deviceId, ttlSeconds, threadId, threadTitle }, key);
+    // Keep retries of existing unthreaded messages compatible with stored hashes.
+    const payload = [text.trim(), deviceId ?? null, ttlSeconds];
+    if (threadId) payload.push(threadId, threadTitle.trim());
+    const fingerprint = hash(JSON.stringify(payload));
     const existing =
       key &&
       db
@@ -75,6 +107,13 @@ export function createMessageService({ db, now, delivery }) {
         key ?? null,
         fingerprint,
       );
+      if (threadId) {
+        db.prepare('INSERT INTO message_threads VALUES(?,?,?)').run(
+          id,
+          threadId,
+          threadTitle.trim(),
+        );
+      }
       for (const recipient of recipients) {
         db.prepare(
           'INSERT INTO deliveries(message_id,device_id,updated_at) VALUES(?,?,?)',
