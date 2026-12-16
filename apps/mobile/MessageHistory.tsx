@@ -22,6 +22,34 @@ function Detail({ row, today, dismiss }: { row: Selection; today: number; dismis
   const { thread, message } = row;
   const { exact, age } = dateLabel(message.receivedAt, today);
   const insets = useSafeAreaInsets();
+  const [playing, setPlaying] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef(false);
+
+  useEffect(
+    () => () => {
+      if (pending.current) void Listener.stopReplay();
+    },
+    [],
+  );
+
+  async function replay() {
+    if (pending.current) {
+      await Listener.stopReplay();
+      return;
+    }
+    pending.current = true;
+    setPlaying(true);
+    setError('');
+    try {
+      await Listener.replay(message.id, message.text);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not replay this message.');
+    } finally {
+      pending.current = false;
+      setPlaying(false);
+    }
+  }
   return (
     <Modal transparent animationType="fade" onRequestClose={dismiss}>
       <View style={s.overlay}>
@@ -45,6 +73,20 @@ function Detail({ row, today, dismiss }: { row: Selection; today: number; dismis
               {message.text}
             </Text>
           </ScrollView>
+          {!!error && (
+            <Text accessibilityLiveRegion="polite" style={s.error}>
+              {error}
+            </Text>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={playing ? 'Stop replay' : 'Replay message'}
+            onPress={replay}
+            style={({ pressed }) => [s.replay, { backgroundColor: thread.color, opacity: pressed ? 0.75 : 1 }]}
+          >
+            <Icon name={playing ? 'stop' : 'replay'} color="#101419" size={19} />
+            <Text style={s.replayLabel}>{playing ? 'Stop replay' : 'Replay'}</Text>
+          </Pressable>
           {!!message.threadId && (
             <Text selectable style={s.meta}>
               Thread ID {message.threadId}
@@ -273,6 +315,17 @@ const s = StyleSheet.create({
   },
   detailTitle: { flex: 1, fontWeight: '600', fontSize: 18, letterSpacing: -0.4 },
   meta: { color: '#b3c0cd', fontSize: 13, lineHeight: 20 },
+  replay: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 48,
+    borderRadius: 14,
+    marginBottom: 12,
+  },
+  replayLabel: { fontSize: 16, fontWeight: '600', color: '#101419' },
+  error: { color: '#edbc83', lineHeight: 20, marginBottom: 12 },
   body: { marginVertical: 20, flexShrink: 1 },
   full: { fontSize: 17, lineHeight: 26, color: '#f2f4f8' },
 });

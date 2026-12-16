@@ -1,6 +1,8 @@
 import Svg, { Path } from 'react-native-svg';
 
 const paths = {
+  replay: 'M3 4v6h6 M3.5 10a8.6 8.6 0 1 1 1 7',
+  stop: 'M6 6h12v12H6z',
   wave: 'M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4',
   paused: 'M8 5v14m8-14v14',
   settings:

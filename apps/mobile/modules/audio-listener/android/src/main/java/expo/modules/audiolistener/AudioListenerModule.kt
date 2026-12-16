@@ -50,7 +50,11 @@ class AudioListenerModule : Module() {
       Store.prefs(context).edit().putString("kokoroVoice", voice).commit()
     }
     Function("setUseKokoro") { enabled: Boolean -> Store.prefs(context).edit().putBoolean("useKokoro", enabled).commit() }
-    OnDestroy { Handler(Looper.getMainLooper()).post { voiceDiscovery?.destroy(); voiceDiscovery = null } }
+    OnDestroy { Handler(Looper.getMainLooper()).post { MessageReplay.stop(); voiceDiscovery?.destroy(); voiceDiscovery = null } }
+    AsyncFunction("replay") { id: String, text: String, promise: Promise ->
+      MessageReplay.play(context, id, text, promise)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("stopReplay") { MessageReplay.stop() }.runOnQueue(Queues.MAIN)
     AsyncFunction("historySince") { after: Double -> MessageHistory.since(context, after.toLong()) }
     Function("status") {
       val p = Store.prefs(context)

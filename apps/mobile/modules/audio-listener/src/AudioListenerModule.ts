@@ -27,6 +27,8 @@ export default requireNativeModule<{
   voices(): Promise<VoiceCatalogue>;
   setVoice(engineId: string, name: string): Promise<void>;
   status(): ListenerStatus;
+  replay(id: string, text: string): Promise<void>;
+  stopReplay(): Promise<void>;
   historySince(after: number): Promise<HistoryMessage[]>;
   pair(url: string, code: string): Promise<void>;
   start(): void; stop(): void; testSpeech(): void;

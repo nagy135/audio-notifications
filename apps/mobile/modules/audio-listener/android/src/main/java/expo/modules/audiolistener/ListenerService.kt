@@ -3,8 +3,6 @@ package expo.modules.audiolistener
 import android.app.*
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.*
@@ -59,12 +57,14 @@ class ListenerService : Service() {
   private var connectionStartedAt = 0L
   private var connected = false
   private var active: JSONObject? = null
-    set(value) { field = value; speechBusy = value != null }
+    set(value) {
+      if (value != null) MessageReplay.stop()
+      field = value
+      speechBusy = value != null
+    }
   private var wakeLock: PowerManager.WakeLock? = null
-  private var focus: AudioFocusRequest? = null
-  private var legacyFocusListener: AudioManager.OnAudioFocusChangeListener? = null
   private val audio by lazy { getSystemService(AudioManager::class.java) }
-  private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+  private val focus by lazy { SpeechFocus(audio) }
   private val reconnect = Runnable { connect() }
   private val connectionWatchdog = Runnable {
     if (!destroyed && !connected) {
@@ -101,7 +101,7 @@ class ListenerService : Service() {
       if (result != TextToSpeech.SUCCESS) { speak(); return@post }
       val engine = tts ?: return@post
       speechEngine = engine.defaultEngine.orEmpty()
-      engine.setAudioAttributes(attributes)
+      engine.setAudioAttributes(SpeechFocus.attributes)
       engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
         override fun onStart(id: String?) {}
         override fun onDone(id: String?) { handler.post { if (id != null && utteranceId == id) finish("spoken") } }
@@ -238,20 +238,10 @@ class ListenerService : Service() {
     if (audioFile == null && (!ttsReady || tts?.let { SpeechVoices.apply(it, speechEngine, Store.prefs(this)) } != true)) {
       finish("failed", "No Android fallback voice available. Open voice settings."); return
     }
-    val listener = AudioManager.OnAudioFocusChangeListener { change -> handler.post {
-      if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-        stopPlayback(); abandonFocus(); handler.removeCallbacks(speakLater); handler.postDelayed(speakLater, 2000)
-      }
-    } }
-    val granted = if (Build.VERSION.SDK_INT >= 26) {
-      focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(attributes).setOnAudioFocusChangeListener(listener, handler).build()
-      audio.requestAudioFocus(focus!!)
-    } else {
-      legacyFocusListener = listener
-      @Suppress("DEPRECATION")
-      audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+    val granted = focus.acquire {
+      stopPlayback(); focus.release(); handler.removeCallbacks(speakLater); handler.postDelayed(speakLater, 2000)
     }
-    if (granted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { update("Waiting for audio"); abandonFocus(); handler.postDelayed(speakLater, 2000); return }
+    if (!granted) { update("Waiting for audio"); handler.postDelayed(speakLater, 2000); return }
     speaking = true
     armWatchdog()
     val file = audioFile
@@ -261,7 +251,7 @@ class ListenerService : Service() {
       try {
         val media = MediaPlayer()
         player = media
-        media.setAudioAttributes(attributes)
+        media.setAudioAttributes(SpeechFocus.attributes)
         media.setOnCompletionListener { if (player === it && active === m) finish("spoken") }
         media.setOnErrorListener { failed, _, _ ->
           if (player === failed && active === m) fallbackFromPlayback()
@@ -352,22 +342,18 @@ class ListenerService : Service() {
   }
 
   private fun fallbackFromPlayback() {
-    stopPlayback(); abandonFocus()
+    stopPlayback(); focus.release()
     audioFile?.delete(); audioFile = null
     speak()
-  }
-  private fun abandonFocus() {
-    if (Build.VERSION.SDK_INT >= 26) focus?.let { audio.abandonAudioFocusRequest(it) }
-    focus = null
-    @Suppress("DEPRECATION")
-    legacyFocusListener?.let { audio.abandonAudioFocus(it) }
-    legacyFocusListener = null
   }
   private fun finish(status: String, error: String? = null) {
     val m = active ?: return
     handler.removeCallbacks(watchdog); handler.removeCallbacks(speakLater)
-    active = null; stopPlayback(); abandonFocus()
+    active = null; stopPlayback(); focus.release()
     download?.cancel(); download = null
+    if (status == "spoken" && !m.optBoolean("local")) {
+      audioFile?.let { ReplayCache.keep(this, m.getString("id"), it) }
+    }
     audioFile?.delete(); audioFile = null
     kokoroAttempted = false; playbackDeadline = 0
     val p = Store.prefs(this)
@@ -391,7 +377,7 @@ class ListenerService : Service() {
     handler.removeCallbacksAndMessages(null)
     download?.cancel(); download = null
     stopPlayback(); audioFile?.delete(); audioFile = null
-    socket?.cancel(); socket = null; tts?.shutdown(); abandonFocus()
+    socket?.cancel(); socket = null; tts?.shutdown(); focus.release()
     if (wakeLock?.isHeld == true) wakeLock?.release()
     client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll()
     speechClient.dispatcher.executorService.shutdown(); speechClient.connectionPool.evictAll()

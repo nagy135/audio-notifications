@@ -22,6 +22,10 @@ Native macOS and Expo / React Native Android listeners with a persistent Node.js
 
 Messages are grouped by the phone's local receipt date, then by thread ID. The most recently active thread comes first within each day, with its newest message at the top. Tap a thread heading to collapse it, tap a message for its full text and ID, or search by title, message text or thread ID. Messages without thread metadata remain separate.
 
+Tap **Replay** in the message drawer to hear it again, even with listening stopped. Tap **Stop replay** or close the drawer to stop. Incoming notifications take priority. Replay requests transient audio focus and leaves history and delivery receipts unchanged.
+
+The app keeps up to 32 MiB of recent Kokoro recordings in its private Android cache. When Kokoro is enabled, Replay uses the original recording if available. Older messages, cleared recordings and messages without Kokoro audio use the selected Android voice. An installed offline voice lets you replay saved text without a network connection.
+
 The listener saves incoming messages in an app-private SQLite database before speech completes. Replay uses the same message ID, so reconnects do not add another copy. Local voice tests are excluded. History stays on this installation until app data is cleared or the app is uninstalled, independently of server expiry. Upgrading imports the previous last spoken message if available, excluding the fixed voice test. Earlier messages cannot be reconstructed from receipts.
 
 Use **Android voice settings** to install voices or change the system speech engine, then return to the app to refresh the list. After changing engines, stop and start listening. If a saved voice is removed or belongs to another engine, the app falls back to automatic selection until that voice is available again or you choose another.
