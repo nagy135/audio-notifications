@@ -1,6 +1,6 @@
 {
   "name": "@audio-notifications/mobile",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "expo": "~55.0.31",
+    "expo-application": "~55.0.19",
     "expo-status-bar": "~55.0.6",
     "expo-system-ui": "~55.0.22",
     "react": "19.2.0",

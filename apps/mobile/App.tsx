@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, AppState, Modal, PermissionsAndroid, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { nativeApplicationVersion, nativeBuildVersion } from 'expo-application';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Listener from './modules/audio-listener/src/AudioListenerModule';
 import Icon from './Icon';
@@ -60,7 +61,10 @@ export default function App() {
     <Modal visible={settings} animationType="slide" onRequestClose={closeSettings}>
       <SafeAreaView style={s.page}>
         <View style={s.top}>
-          <Text style={s.title}>{status.paired ? 'Listener settings' : 'Pair this phone'}</Text>
+          <View style={s.settingsHeading}>
+            <Text style={s.title}>{status.paired ? 'Listener settings' : 'Pair this phone'}</Text>
+            <Text selectable style={s.hint}>Version {nativeApplicationVersion} · Build {nativeBuildVersion}</Text>
+          </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Close settings" style={s.icon} onPress={closeSettings}><Icon name="close" /></Pressable>
         </View>
         <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
@@ -112,6 +116,7 @@ const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#101419' }, content: { padding: 24, paddingTop: 18, paddingBottom: 32, gap: 24 },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 18, paddingRight: 6, paddingTop: 6 },
   title: { color: '#f2f4f8', fontSize: 24, fontWeight: '600', letterSpacing: -0.6 },
+  settingsHeading: { flex: 1, gap: 2, paddingLeft: 6, paddingTop: 6 },
   live: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, flexShrink: 1 },
   liveText: { fontSize: 14, fontWeight: '500', flexShrink: 1 },
   icon: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
