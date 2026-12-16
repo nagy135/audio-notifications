@@ -1,12 +1,12 @@
 # Audio Notifications for macOS
 
-A native Swift app with a compact, standard macOS window. Opening a paired app starts listening to the existing
+A native Swift app with a searchable message history. Opening a paired app starts listening to the existing
 notification server's `/v1/listen` WebSocket. It plays Kokoro Sarah audio and falls
 back to macOS English speech when generation or playback fails.
 
 ## Build and open
 
-Requires macOS 13+, Apple's Command Line Tools, and Tailscale for the private server.
+Requires macOS 13+, Apple's Command Line Tools with a macOS 14.2 or newer SDK, and Tailscale for the private server.
 No Xcode project, Swift packages, or Node runtime are needed to run the app.
 
 From the repository root:
@@ -46,10 +46,12 @@ cause macOS to request Keychain access again.
 - The sliders button opens connection settings. **Cancel** or the close button
   returns to notifications without changing the pairing.
 - The title-bar close button, Dock Quit, or Command-Q stops playback and quits.
-- The window uses normal stacking and can be minimized. It shows connection
-  status, up to four lines of the latest message, playback engine, and errors.
-  Hover over a long message to read its full text. The layout follows the system
-  light or dark appearance and sizes to its content.
+- Resize the window or use Command-F to find a message, thread title or thread ID.
+  Each local calendar day shows the most recently active thread first. Click a
+  thread title to collapse its messages. Search includes collapsed messages.
+- Click a message to read or copy the full text. **Replay** works while paused or
+  offline. **Stop replay**, closing the sheet, or an incoming notification stops
+  replay. Replaying a message leaves its delivery receipt and history unchanged.
 - Network failures retry automatically with delays from one to thirty seconds.
   Wake from system sleep restarts the connection. Revocation or a replacement
   connection stops retries and displays an explanation.
@@ -67,6 +69,32 @@ receipt, receipt eviction, or pausing partway through speech can repeat a phrase
 Kokoro playback failure can also repeat a partly heard phrase through macOS speech.
 No login launch is installed. macOS speech needs an available English voice.
 
+## History and replay
+
+Each Mac pairing keeps its own SQLite history in
+`~/Library/Application Support/Audio Notifications/History-<device ID>/`.
+Text is saved locally when a new message arrives, even if speech fails. It stays
+there until you remove it. Quit the app before deleting that directory to clear
+history and cached audio. The old Mac app saved only delivery receipts, so it
+cannot supply earlier text. The phone's local history is separate.
+
+Replay uses up to 32 MiB of recent, successfully played Kokoro audio. It uses
+the built-in English voice when Kokoro is off or the original audio is missing
+or unplayable. Replays never request a new recording from the server.
+
+## Mute other apps while speaking
+
+On macOS 14.2 or newer, switch on **Mute other apps while speaking** at the bottom
+of the window. Allow system audio recording if prompted. This is opt-in because
+[Core Audio process taps](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps)
+use the system audio capture permission. The private tap excludes this app and
+discards other apps’ audio immediately. It never saves or transmits that audio.
+
+Muting applies to live playback and replay, including the built-in voice. It
+doesn't change the system volume or pause media. Songs and videos advance during
+speech and become audible at their current position. If the tap is unavailable
+or permission is denied, speech can still play alongside other audio.
+
 ## Verify
 
 ```sh
@@ -76,6 +104,9 @@ npm run test:macos
 Tests compile the actual Swift listener and run it against an isolated instance of
 the existing server and a mock Kokoro worker. Controlled speech output verifies
 completion receipts, fallback, reconnect during playback, pause/resume, persisted
-duplicate suppression, expiry, speech errors, and receipt retention. Tests do not
+duplicate suppression, expiry, speech errors, receipt retention, history grouping,
+replay, interruption and cache eviction. Tests do not
 play audio, access the real Keychain, or contact the deployed server. Verify actual
-audio separately by sending a message targeted to the Mac device.
+audio separately by sending a message targeted to the Mac device. To check muting,
+play music, enable the switch, replay a message, and check both natural completion
+and **Stop replay** with Kokoro on and off.

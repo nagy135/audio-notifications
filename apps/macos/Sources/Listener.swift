@@ -6,7 +6,10 @@ import Foundation
     @Published private(set) var credentials: Credentials?
     @Published private(set) var connection = "Not paired"
     @Published private(set) var activity = ""
-    @Published private(set) var lastText = ""
+    @Published private(set) var messages = [HistoryMessage]()
+    @Published private(set) var replayID: String?
+    @Published private(set) var replayError = ""
+    @Published private(set) var historyError = ""
     @Published private(set) var lastPlayback = ""
     @Published private(set) var listening = false
     @Published private(set) var pairing = false
@@ -15,21 +18,25 @@ import Foundation
         didSet { defaults.set(useKokoro, forKey: "useKokoro") }
     }
 
+    let mute: SpeechMute
     private let defaults: UserDefaults
     private let api = API()
     private let output: SpeechOutput
     private let receiptDirectory: URL?
     private var receipts: ReceiptStore?
+    private var history: HistoryStore?
+    private var cache: ReplayCache?
     private var socket: URLSessionWebSocketTask?
     private var networkTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
-    private var active: IncomingMessage?
+    @Published private(set) var active: IncomingMessage?
 
     init(credentials: Credentials? = nil, output: SpeechOutput? = nil,
          receiptDirectory: URL? = nil, defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.output = output ?? SpeechPlayer()
+        mute = SpeechMute(defaults: defaults)
+        self.output = output ?? SpeechPlayer(mute: mute)
         self.receiptDirectory = receiptDirectory
         useKokoro = defaults.object(forKey: "useKokoro") as? Bool ?? true
         if let credentials {
@@ -42,6 +49,17 @@ import Foundation
         let store = try ReceiptStore(deviceId: credentials.deviceId, directory: receiptDirectory)
         stop()
         receipts = store
+        let directory = store.directory.appendingPathComponent("History-\(credentials.deviceId)", isDirectory: true)
+        cache = ReplayCache(directory: directory.appendingPathComponent("Audio", isDirectory: true))
+        history = nil
+        messages = []
+        historyError = ""
+        lastPlayback = ""
+        do {
+            let store = try HistoryStore(directory: directory)
+            history = store
+            messages = try store.all()
+        } catch { historyError = error.localizedDescription }
         self.credentials = credentials
         connection = "Ready"
     }
@@ -163,8 +181,12 @@ import Foundation
         }
         if active?.id == message.id { return }
         guard active == nil else { throw ClientError.message("Server sent overlapping messages.") }
+        let record = HistoryMessage(message)
+        do {
+            if try history?.insert(record) == true { messages.insert(record, at: 0) }
+        } catch { historyError = error.localizedDescription }
+        stopReplay()
         active = message
-        lastText = message.text
         watchdog = Task {
             do { try await Task.sleep(nanoseconds: 150_000_000_000) } catch { return }
             guard active?.id == message.id else { return }
@@ -184,6 +206,8 @@ import Foundation
                         guard !message.expired else { await complete(message, status: "expired"); return }
                         activity = "Speaking · Kokoro"
                         try await output.playAudio(audio)
+                        try Task.checkCancellation()
+                        if let cache { Task { await cache.save(audio, for: message.id) } }
                         lastPlayback = "Kokoro · Sarah"
                         played = true
                     } catch {
@@ -195,16 +219,61 @@ import Foundation
                     guard !message.expired else { await complete(message, status: "expired"); return }
                     activity = "Speaking · macOS"
                     try await output.speak(message.text)
+                    try Task.checkCancellation()
                     lastPlayback = useKokoro ? "macOS fallback" : "macOS"
                 }
                 try Task.checkCancellation()
                 await complete(message, status: "spoken")
-            } catch is CancellationError {
-                // Quit/pause leaves the server delivery queued for the next launch.
             } catch {
+                // Quit/pause leaves the server delivery queued for the next launch.
+                guard !Task.isCancelled else { return }
                 await complete(message, status: "failed", error: "macOS speech failed.")
             }
         }
+    }
+
+    // Local playback never enters the delivery or acknowledgement path.
+    func replay(_ record: HistoryMessage) {
+        guard active == nil else { return }
+        stopReplay()
+        replayError = ""
+        replayID = record.id
+        watchdog = Task {
+            do { try await Task.sleep(nanoseconds: 150_000_000_000) } catch { return }
+            stopReplay()
+            replayError = "Replay timed out."
+        }
+        playbackTask = Task {
+            defer {
+                if !Task.isCancelled {
+                    watchdog?.cancel()
+                    watchdog = nil
+                    replayID = nil
+                    activity = ""
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                if useKokoro, let data = await cache?.audio(for: record.id) {
+                    try Task.checkCancellation()
+                    activity = "Replaying · Kokoro"
+                    do {
+                        try await output.playAudio(data)
+                        return
+                    } catch { try Task.checkCancellation() }
+                }
+                try Task.checkCancellation()
+                activity = "Replaying · macOS"
+                try await output.speak(record.text)
+            } catch {
+                if !Task.isCancelled { replayError = "Could not replay this message." }
+            }
+        }
+    }
+
+    func stopReplay() {
+        replayError = ""
+        if replayID != nil { cancelPlayback() }
     }
 
     private func complete(_ message: IncomingMessage, status: String, error: String? = nil) async {
@@ -240,6 +309,7 @@ import Foundation
         watchdog?.cancel()
         watchdog = nil
         active = nil
+        replayID = nil
         output.stop()
         activity = ""
     }

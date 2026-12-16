@@ -8,12 +8,14 @@ import Foundation
 }
 
 @MainActor final class SpeechPlayer: NSObject, SpeechOutput, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
+    private let mute: SpeechMute
     private let synthesizer = AVSpeechSynthesizer()
     private var utterance: AVSpeechUtterance?
     private var player: AVAudioPlayer?
     private var continuation: CheckedContinuation<Void, Error>?
 
-    override init() {
+    init(mute: SpeechMute) {
+        self.mute = mute
         super.init()
         synthesizer.delegate = self
     }
@@ -21,11 +23,13 @@ import Foundation
     func playAudio(_ data: Data) async throws {
         try Task.checkCancellation()
         let audio = try AVAudioPlayer(data: data)
+        guard audio.prepareToPlay() else { throw ClientError.message("Could not prepare Kokoro audio.") }
         player = audio
         audio.delegate = self
         try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
-            if !audio.prepareToPlay() || !audio.play() {
+            mute.begin()
+            if !audio.play() {
                 finish(.failure(ClientError.message("Could not play Kokoro audio.")))
             }
         }
@@ -53,6 +57,7 @@ import Foundation
     }
 
     private func finish(_ result: Result<Void, Error>) {
+        mute.end()
         let pending = continuation
         continuation = nil
         player = nil
@@ -71,6 +76,13 @@ import Foundation
         Task { @MainActor in
             guard self.player === player else { return }
             self.finish(.failure(ClientError.message("Kokoro audio could not be decoded.")))
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            guard self.utterance === utterance else { return }
+            self.mute.begin()
         }
     }
 

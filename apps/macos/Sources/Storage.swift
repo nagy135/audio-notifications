@@ -60,6 +60,7 @@ enum CredentialStore {
 
 final class ReceiptStore {
     private let file: URL
+    var directory: URL { file.deletingLastPathComponent() }
     private var receipts: [Receipt]
 
     init(deviceId: String, directory: URL? = nil) throws {

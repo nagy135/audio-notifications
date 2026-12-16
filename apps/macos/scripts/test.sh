@@ -11,7 +11,7 @@ cleanup() {
     rm -rf "$TEST_DIR"
 }
 trap cleanup EXIT
-xcrun swiftc -parse-as-library apps/macos/Sources/{API,Storage,SpeechPlayer,Listener}.swift \
+xcrun swiftc -parse-as-library apps/macos/Sources/{API,Storage,History,SpeechMute,SpeechPlayer,Listener}.swift \
     apps/macos/Tests/Integration.swift -o "$TEST_DIR/integration" \
     -target "$(uname -m)-apple-macosx13.0" -framework AVFoundation -framework Security
 node apps/macos/Tests/fixture.mjs "$TEST_DIR/config.json" > "$TEST_DIR/fixture.log" 2>&1 &

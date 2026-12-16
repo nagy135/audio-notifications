@@ -26,6 +26,44 @@ import Foundation
 }
 
 @main struct Integration {
+    static func checkHistory(_ root: URL) async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        let today = calendar.date(from: DateComponents(year: 2026, month: 3, day: 30))!
+        func entry(_ id: String, _ thread: String?, _ days: Int) -> HistoryMessage {
+            let message = IncomingMessage(type: "message", id: id, text: "Body \(id)", expiresAt: 0,
+                                          threadId: thread, threadTitle: thread == nil ? nil : "Build")
+            return HistoryMessage(message, at: calendar.date(byAdding: .day, value: -days, to: today)!)
+        }
+        let rows = [entry("4", "first", 0), entry("3", "second", 0), entry("2", "first", 0),
+                    entry("1", nil, 0), entry("0", nil, 0), entry("y", "first", 1), entry("old", "first", 14)]
+        func timeline(_ query: String) -> [HistoryDay] {
+            HistoryDay.timeline(rows, query: query, calendar: calendar)
+        }
+        let days = timeline("")
+        assert(days.map { $0.age(on: today, calendar: calendar) } == ["Today", "Yesterday", "2 weeks ago"])
+        assert(days[0].groups.map { $0.messages.map(\.id) } == [["4", "2"], ["3"], ["1"], ["0"]])
+        assert(days[0].groups[0].colorIndex == days[2].groups[0].colorIndex)
+        assert(timeline(" SECOND ")[0].groups[0].messages[0].id == "3")
+        assert(timeline("build")[0].groups.count == 2 && timeline("body old").count == 1)
+        let store = try HistoryStore(directory: root)
+        for index in 0..<205 { _ = try store.insert(entry(String(index), nil, 0)) }
+        let duplicate = try store.insert(entry("1", "second", 1))
+        let result = try store.all()
+        assert(!duplicate && result.count == 205 && result.first?.id == "204" && result.last?.id == "0")
+        print("PASS: day boundaries across DST, interleaved threads, search, history beyond receipt retention")
+
+        let cache = ReplayCache(directory: root.appendingPathComponent("cache"), limit: 8)
+        let a = UUID().uuidString, b = UUID().uuidString
+        let audio = Data(repeating: 1, count: 6)
+        await cache.save(audio, for: a)
+        await cache.save(audio, for: b)
+        let evicted = await cache.audio(for: a)
+        let saved = await cache.audio(for: b)
+        assert(evicted == nil && saved == audio)
+        print("PASS: audio cache eviction")
+    }
+
     @MainActor static func main() async throws {
         let config = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String: String]
         let url = config["url"]!
@@ -72,7 +110,8 @@ import Foundation
         print("PASS: pairing, authenticated WebSocket, Kokoro failure → macOS completion receipt")
 
         _ = try await post("/test/mode", ["mode": "valid"])
-        let kokoro = try await send("Kokoro speech")
+        let kokoro = try await post("/v1/messages", ["text": "Kokoro speech", "deviceId": credentials.deviceId,
+                                                    "threadId": "thread-1", "threadTitle": "Mac build"])["id"] as! String
         try await wait("Kokoro receipt") { try await status(kokoro) == "spoken" }
         assert(speech.audioCount == 1 && speech.spoken.count == 1)
         speech.failAudio = true
@@ -103,6 +142,7 @@ import Foundation
 
         let paused = try await send("Replay after pause")
         try await wait("speech before pause") { speech.pending != nil }
+        assert(listener.messages.first?.id == paused)
         listener.stop()
         let statusAfterPause = try await status(paused)
         assert(statusAfterPause == "queued")
@@ -130,6 +170,50 @@ import Foundation
         try await wait("failed receipt") { try await status(failed) == "failed" }
         print("PASS: expired messages are skipped; speech failures produce failed receipts")
 
+        listener.stop()
+        let originalIDs = listener.messages.map(\.id)
+        assert(originalIDs == [failed, expired, paused, interrupted, invalid, decodeFailure, kokoro, fallback])
+        let recorded = listener.messages.first { $0.id == kokoro }!
+        assert(recorded.threadTitle == "Mac build" && recorded.threadId == "thread-1")
+        assert(listener.historyError.isEmpty && !listener.mute.enabled)
+        speechAfterRelaunch.failSpeech = false
+        listener.useKokoro = true
+        listener.replay(recorded)
+        try await wait("offline cached replay") { listener.replayID == nil }
+        assert(speechAfterRelaunch.audioCount == 1 && speechAfterRelaunch.spoken.count == 1)
+        speechAfterRelaunch.failAudio = true
+        listener.replay(recorded)
+        try await wait("damaged cache fallback") { listener.replayID == nil }
+        assert(speechAfterRelaunch.spoken.last == recorded.text)
+        listener.replay(listener.messages[0])
+        try await wait("replay failed delivery") { listener.replayID == nil }
+        let unchanged = try await status(failed)
+        assert(unchanged == "failed" && speechAfterRelaunch.spoken.last == "Fail macOS speech")
+        assert(listener.messages.map(\.id) == originalIDs && !listener.listening)
+        print("PASS: persisted metadata, no duplicate rows, paused replay, cache fallback, unchanged receipts")
+
+        listener.useKokoro = false
+        speechAfterRelaunch.hold = true
+        listener.replay(recorded)
+        try await wait("replay started") { speechAfterRelaunch.pending != nil }
+        listener.stopReplay()
+        assert(listener.replayID == nil && speechAfterRelaunch.pending == nil)
+        listener.replay(recorded)
+        try await wait("second replay started") { speechAfterRelaunch.pending != nil }
+        listener.start()
+        let priority = try await send("Incoming takes priority")
+        try await wait("live preemption") { speechAfterRelaunch.spoken.last == "Incoming takes priority" }
+        assert(listener.replayID == nil && listener.active?.id == priority)
+        listener.replay(recorded)
+        listener.stopReplay()
+        assert(listener.replayID == nil && speechAfterRelaunch.pending != nil)
+        speechAfterRelaunch.release()
+        try await wait("preemption receipt") { try await status(priority) == "spoken" }
+        assert(listener.messages.map(\.id) == [priority] + originalIDs)
+        print("PASS: stop replay, live notifications take priority, closing details preserves live speech")
+        listener.stop()
+        try await checkHistory(root)
+
         let store = try ReceiptStore(deviceId: UUID().uuidString, directory: root)
         for index in 0..<205 { try store.save(Receipt(id: "\(index)", status: "spoken", error: nil)) }
         assert(store.get("0") == nil && store.get("204") != nil)
@@ -137,7 +221,6 @@ import Foundation
             do { _ = try API.serverURL(invalidURL); fatalError("Accepted invalid URL") } catch {}
         }
         print("PASS: receipt retention and server URL validation")
-        listener.stop()
         print("All macOS integration checks passed.")
     }
 }

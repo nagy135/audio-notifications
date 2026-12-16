@@ -4,182 +4,118 @@ import SwiftUI
 private enum ReceiverStyle {
     static let blue = Color(red: 0.28, green: 0.49, blue: 0.86)
     static let amber = Color(red: 0.72, green: 0.47, blue: 0.13)
-    static let width: CGFloat = 420
 }
 
-private struct ListenerCard: View {
+struct ListenerCard: View {
     @ObservedObject var listener: Listener
-    let showPairing: Bool
+    @State private var showPairing = false
+
+    var body: some View {
+        Group {
+            if listener.credentials == nil {
+                PairingView(listener: listener) {}
+            } else {
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        Image(systemName: listener.listening || !listener.activity.isEmpty ? "waveform" : "pause.fill")
+                            .font(.system(size: 24, weight: .medium))
+                            .foregroundStyle(listener.listening ? ReceiverStyle.blue : Color.secondary)
+                            .frame(width: 32)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(listener.connection)
+                                .font(.system(size: 19, weight: .semibold, design: .rounded))
+                            Text(statusDetail).font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            if listener.listening { listener.stop() } else { listener.start() }
+                        } label: {
+                            Label(listener.listening ? "Pause listening" : "Resume listening",
+                                  systemImage: listener.listening ? "pause.fill" : "play.fill")
+                        }
+                        .keyboardShortcut("p", modifiers: [.command, .shift])
+                        Button { showPairing = true } label: {
+                            Image(systemName: "slider.horizontal.3").frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Connection settings")
+                        .help("Connection settings")
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 16)
+                    HistoryView(listener: listener)
+                    Divider()
+                    if !listener.historyError.isEmpty { warning(listener.historyError) }
+                    if !listener.error.isEmpty { warning(listener.error) }
+                    PlaybackControls(listener: listener, mute: listener.mute)
+                }
+                .frame(minWidth: 480, idealWidth: 560, minHeight: 420, idealHeight: 660)
+                .sheet(isPresented: $showPairing) {
+                    PairingView(listener: listener) { showPairing = false }
+                }
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .tint(ReceiverStyle.blue)
+    }
+
+    private var statusDetail: String {
+        if !listener.activity.isEmpty { return listener.activity }
+        let count = listener.messages.count
+        let total = count == 1 ? "1 message" : "\(count) messages"
+        return listener.lastPlayback.isEmpty ? total : "\(total) · Last played with \(listener.lastPlayback)"
+    }
+}
+
+private func warning(_ text: String) -> some View {
+    Label(text, systemImage: "exclamationmark.triangle.fill")
+        .font(.system(size: 12)).foregroundStyle(ReceiverStyle.amber)
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled).padding(.horizontal, 20).padding(.top, 8)
+}
+
+private struct PlaybackControls: View {
+    @ObservedObject var listener: Listener
+    @ObservedObject var mute: SpeechMute
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if !mute.warning.isEmpty { warning(mute.warning) }
+            HStack(spacing: 18) {
+                Toggle("Kokoro", isOn: $listener.useKokoro)
+                    .help("Use the Kokoro Sarah voice, with macOS speech as a fallback")
+                Spacer()
+                Toggle("Mute other apps while speaking", isOn: $mute.enabled)
+                    .disabled(!SpeechMute.supported)
+                    .help("Temporarily silence other apps during speech and replay. Media keeps playing.")
+            }
+            .toggleStyle(.switch).controlSize(.small)
+            .padding(.horizontal, 20)
+            if mute.enabled || !SpeechMute.supported {
+                Text(SpeechMute.supported
+                    ? "macOS may request system audio recording access. Other apps’ audio is discarded immediately."
+                    : "Muting other apps requires macOS 14.2 or later.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20)
+            }
+        }.padding(.vertical, 12)
+    }
+}
+
+private struct PairingView: View {
+    @ObservedObject var listener: Listener
     let settings: () -> Void
     @State private var server = Listener.defaultURL
     @State private var code = ""
 
-    private var connected: Bool { listener.connection == "Listening" }
-    private var statusColor: Color {
-        if !listener.error.isEmpty { return ReceiverStyle.amber }
-        return listener.listening ? ReceiverStyle.blue : .secondary
-    }
-    private var statusTitle: String {
-        if showPairing { return "Connect your Mac" }
-        if !listener.activity.isEmpty {
-            return listener.activity.hasPrefix("Preparing") ? "Preparing audio" : "Speaking"
-        }
-        if connected { return "Listening" }
-        if listener.listening {
-            return listener.connection.hasPrefix("Reconnecting") ? "Reconnecting" : "Connecting"
-        }
-        return listener.connection
-    }
-    private var statusDetail: String {
-        if showPairing { return "Pair once. Hear notifications here." }
-        if !listener.activity.isEmpty { return listener.activity }
-        if connected { return "Ready for your next message" }
-        if listener.connection == "Pair again" { return "Open settings to reconnect this Mac" }
-        if listener.connection == "Connected elsewhere" { return "Another listener is using this pairing" }
-        if listener.listening { return "Waiting for the notification server" }
-        return "Resume to hear incoming messages"
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack(alignment: .top, spacing: 14) {
-                signal
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(statusTitle)
-                        .font(.system(size: 25, weight: .semibold, design: .rounded))
-                        .tracking(-0.5)
-                    Text(statusDetail)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Button(action: settings) {
-                    Image(systemName: showPairing ? "xmark" : "slider.horizontal.3")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(RoundedRectangle(cornerRadius: 6))
-                }
-                .buttonStyle(.borderless)
-                .disabled(showPairing && listener.credentials == nil)
-                .opacity(showPairing && listener.credentials == nil ? 0 : 1)
-                .accessibilityLabel(showPairing ? "Close connection settings" : "Connection settings")
-                .help(showPairing ? "Return to notifications" : "Connection settings")
-            }
-
-            if showPairing {
-                pairingForm
-            } else {
-                message
-                controls
-            }
-
-            if !listener.error.isEmpty {
-                Label {
-                    Text(listener.error).textSelection(.enabled)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(ReceiverStyle.amber)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityElement(children: .combine)
-            }
+        VStack(alignment: .leading, spacing: 18) {
+            Label("Connect your Mac", systemImage: "antenna.radiowaves.left.and.right")
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
+            pairingForm
+            if !listener.error.isEmpty { warning(listener.error) }
         }
-        .padding(24)
-        .frame(width: ReceiverStyle.width, alignment: .leading)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .tint(ReceiverStyle.blue)
-        .onChange(of: listener.credentials?.deviceId) { deviceId in
-            if deviceId != nil, showPairing { settings() }
-        }
-    }
-
-    private var signal: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .fill(statusColor.opacity(0.12))
-            if showPairing {
-                Image(systemName: "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 22, weight: .medium))
-            } else if !listener.listening {
-                Image(systemName: "pause.fill")
-                    .font(.system(size: 20, weight: .medium))
-            } else {
-                HStack(spacing: 3) {
-                    ForEach(Array([10.0, 22, 32, 18, 10].enumerated()), id: \.offset) { _, height in
-                        Capsule().frame(width: 4, height: height)
-                    }
-                }
-            }
-        }
-        .foregroundStyle(statusColor)
-        .frame(width: 52, height: 52)
-        .accessibilityHidden(true)
-    }
-
-    private var message: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Latest message")
-                    .font(.system(size: 11, weight: .medium))
-                Spacer()
-                if !listener.lastPlayback.isEmpty {
-                    Text(listener.lastPlayback).font(.system(size: 11))
-                }
-            }
-            .foregroundStyle(.secondary)
-            Text(listener.lastText.isEmpty ? "Incoming notifications will appear here and play aloud." : listener.lastText)
-                .font(.system(size: 14))
-                .foregroundStyle(listener.lastText.isEmpty ? .secondary : .primary)
-                .lineSpacing(3)
-                .lineLimit(4)
-                .help(listener.lastText)
-                .frame(maxWidth: .infinity, minHeight: 48, alignment: .topLeading)
-                .textSelection(.enabled)
-        }
-        .padding(16)
-        .background(Color(nsColor: .textBackgroundColor).opacity(0.65),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.primary.opacity(0.06), lineWidth: 1)
-        }
-    }
-
-    private var controls: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Voice").font(.system(size: 13, weight: .medium))
-                    Text(listener.useKokoro ? "Sarah, with macOS fallback" : "Built-in macOS speech")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                Toggle("Kokoro", isOn: $listener.useKokoro)
-                    .toggleStyle(.switch)
-                    .font(.system(size: 12))
-                    .fixedSize()
-                    .help("Use the Kokoro Sarah voice, with macOS speech as a fallback")
-            }
-            HStack {
-                HStack(spacing: 6) {
-                    Circle().fill(statusColor).frame(width: 6, height: 6)
-                    Text(connected ? "Connected" : listener.listening ? "Connecting" : listener.connection == "Paused" ? "Paused" : "Not connected")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    if listener.listening { listener.stop() } else { listener.start() }
-                } label: {
-                    Label(listener.listening ? "Pause listening" : "Resume listening",
-                          systemImage: listener.listening ? "pause.fill" : "play.fill")
-                }
-                .controlSize(.regular)
-                .keyboardShortcut("p", modifiers: [.command, .shift])
-            }
-        }
+        .padding(24).frame(width: 420)
+        .onChange(of: listener.credentials?.deviceId) { if $0 != nil { settings() } }
     }
 
     private var pairingForm: some View {
@@ -225,41 +161,38 @@ private struct ListenerCard: View {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private var listener: Listener!
     private var window: NSWindow!
-    private var showPairing = false
+    private var resumeAfterSleep = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         listener = Listener()
         do {
             if let credentials = try CredentialStore.load() { try listener.configure(credentials) }
         } catch { listener.error = error.localizedDescription }
-        showPairing = listener.credentials == nil
         installMenu()
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: ReceiverStyle.width, height: 340),
-                          styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 660),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Audio Notifications"
         window.isReleasedWhenClosed = false
-        refreshWindow()
+        window.contentView = NSHostingView(rootView: ListenerCard(listener: listener))
         window.center()
+        window.setFrameAutosaveName("AudioNotificationsWindow")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(willSleep),
+                                                          name: NSWorkspace.willSleepNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wokeUp),
                                                           name: NSWorkspace.didWakeNotification, object: nil)
         listener.start()
     }
 
-    private func refreshWindow() {
-        let hostingView = NSHostingView(rootView: ListenerCard(listener: listener, showPairing: showPairing) { [weak self] in
-            guard let self else { return }
-            self.showPairing = self.listener.credentials == nil || !self.showPairing
-            self.refreshWindow()
-        })
-        // Follow the content's natural height, including long messages and errors.
-        window.contentView = hostingView
-        window.setContentSize(hostingView.fittingSize)
+    @objc private func willSleep() {
+        resumeAfterSleep = listener.listening
+        if resumeAfterSleep { listener.stop() } else { listener.stopReplay() }
     }
 
     @objc private func wokeUp() {
-        guard listener.listening else { return }
+        guard resumeAfterSleep || listener.listening else { return }
+        resumeAfterSleep = false
         listener.stop()
         listener.start()
     }
@@ -271,6 +204,14 @@ private struct ListenerCard: View {
         appMenu.addItem(withTitle: "Quit Audio Notifications", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.submenu = appMenu
         menu.addItem(item)
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let editItem = NSMenuItem()
+        editItem.submenu = edit
+        menu.addItem(editItem)
         NSApp.mainMenu = menu
     }
 
