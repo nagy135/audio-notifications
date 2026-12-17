@@ -11,12 +11,14 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
 }
 
 final class API {
+    // Allow one queued synthesis, our own synthesis, and the WAV transfer.
+    private static let speechTimeout: TimeInterval = 65
     let session: URLSession
 
     init() {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 35
-        config.timeoutIntervalForResource = 35
+        config.timeoutIntervalForResource = Self.speechTimeout
         session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }
 
@@ -54,7 +56,7 @@ final class API {
     func audio(_ message: IncomingMessage, credentials: Credentials) async throws -> Data {
         var request = request(url: try Self.serverURL(credentials.url), path: "v1/speech",
                               token: credentials.token, body: ["messageId": message.id, "voice": "af_sarah"])
-        request.timeoutInterval = min(35, max(0.1, message.expiresAt / 1000 - Date().timeIntervalSince1970))
+        request.timeoutInterval = min(Self.speechTimeout, max(0.1, message.expiresAt / 1000 - Date().timeIntervalSince1970))
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,
               response.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("audio/wav") == true,

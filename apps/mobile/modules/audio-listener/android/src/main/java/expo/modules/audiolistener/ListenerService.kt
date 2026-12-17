@@ -32,11 +32,13 @@ class ListenerService : Service() {
     private const val NOTICE = 7001
     private const val TAG = "AudioListener"
     private const val HANDSHAKE_TIMEOUT_MS = 30000L
+    // Allow one queued synthesis, our own synthesis, and the WAV transfer.
+    private const val SPEECH_TIMEOUT_MS = 65000L
   }
   private val handler = Handler(Looper.getMainLooper())
   // OkHttp clears the read timeout after upgrading to WebSocket. Keep the HTTP/TLS handshake bounded.
   private val client = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).connectTimeout(15, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).followRedirects(false).build()
-  private val speechClient = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS).callTimeout(35, TimeUnit.SECONDS).followRedirects(false).build()
+  private val speechClient = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(SPEECH_TIMEOUT_MS, TimeUnit.MILLISECONDS).callTimeout(SPEECH_TIMEOUT_MS, TimeUnit.MILLISECONDS).followRedirects(false).build()
   private var socket: WebSocket? = null
   private var tts: TextToSpeech? = null
   private var ready = false
@@ -294,7 +296,7 @@ class ListenerService : Service() {
         .header("Authorization", "Bearer ${Store.token(this)}")
         .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
       val call = speechClient.newCall(request)
-      call.timeout().timeout(remaining.coerceIn(1, 35000), TimeUnit.MILLISECONDS)
+      call.timeout().timeout(remaining.coerceIn(1, SPEECH_TIMEOUT_MS), TimeUnit.MILLISECONDS)
       download = call
       call.enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) { handler.post {

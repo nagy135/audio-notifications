@@ -606,11 +606,6 @@ test('Kokoro cache shares concurrent synthesis and re-checks expiry and revocati
   for (let i = 0; !calls && i < 100; i++)
     await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(calls, 1);
-  const busy = await speechRequest(base, device, {
-    ...payload,
-    voice: 'af_bella',
-  });
-  assert.equal(busy.status, 503);
   release();
   for (const response of await Promise.all([first, second])) {
     assert.equal(response.status, 200);
@@ -628,6 +623,105 @@ test('Kokoro cache shares concurrent synthesis and re-checks expiry and revocati
     (await speechRequest(base, device, { preview: true })).status,
     401,
   );
+});
+
+// Wait until the server has read the POST, without waiting for its WAV.
+async function enqueueSpeech({ app, base }, device, payload) {
+  const received = new Promise((resolve) => {
+    app.server.once('request', (req) =>
+      req.once('end', () => setImmediate(resolve)),
+    );
+  });
+  const response = speechRequest(base, device, payload);
+  await received;
+  return { response };
+}
+
+test('different Kokoro voices take turns and duplicates share queued work', async (t) => {
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const calls = [];
+  const kokoroUrl = await speechWorker(t, async ({ voice }, res) => {
+    calls.push(voice);
+    started.resolve();
+    await gate.promise;
+    const wav = testWav();
+    wav.writeInt16LE(calls.length, 44);
+    res.writeHead(200, { 'Content-Type': 'audio/wav' });
+    res.end(wav);
+  });
+  const server = await setup(t, { kokoroUrl });
+  const mac = await server.pair(),
+    phone = await server.pair();
+  const { body } = await server.api('/v1/messages', { text: 'Two voices' });
+  const payload = { messageId: body.id, voice: 'af_sarah' };
+  const first = speechRequest(server.base, mac, payload);
+  await started.promise;
+  const heart = { ...payload, voice: 'af_heart' };
+  const second = await enqueueSpeech(server, phone, heart);
+  const third = await enqueueSpeech(server, mac, {
+    ...payload,
+    voice: 'af_bella',
+  });
+  const duplicate = await enqueueSpeech(server, mac, heart);
+  assert.deepEqual(calls, ['af_sarah']);
+  gate.resolve();
+  const samples = await Promise.all(
+    [first, second.response, third.response, duplicate.response].map(
+      async (request) => {
+        const response = await request;
+        assert.equal(response.status, 200);
+        return Buffer.from(await response.arrayBuffer()).readInt16LE(44);
+      },
+    ),
+  );
+  assert.deepEqual(samples, [1, 2, 3, 2]);
+  assert.deepEqual(calls, ['af_sarah', 'af_heart', 'af_bella']);
+});
+
+test('queue skips expired work, drops revoked listeners and continues after worker failure', async (t) => {
+  let clock = Date.now();
+  const gate = Promise.withResolvers();
+  const calls = [];
+  const kokoroUrl = await speechWorker(t, async ({ voice }, res) => {
+    calls.push(voice);
+    if (voice === 'af_sarah') {
+      await gate.promise;
+      res.writeHead(503);
+      res.end(JSON.stringify({ error: 'Speech synthesis failed' }));
+    } else if (calls.length === 2) {
+      res.writeHead(503);
+      res.end(JSON.stringify({ error: 'Speech engine busy' }));
+    } else {
+      res.writeHead(200, { 'Content-Type': 'audio/wav' });
+      res.end(testWav());
+    }
+  });
+  const server = await setup(t, { kokoroUrl, now: () => clock });
+  const a = await server.pair(),
+    b = await server.pair();
+  const { body } = await server.api('/v1/messages', {
+    text: 'Short lived',
+    ttlSeconds: 1,
+  });
+  const first = await enqueueSpeech(server, a, {
+    preview: true,
+    voice: 'af_sarah',
+  });
+  const expired = await enqueueSpeech(server, a, {
+    messageId: body.id,
+    voice: 'af_bella',
+  });
+  const revoked = await enqueueSpeech(server, b, { preview: true });
+  const valid = await enqueueSpeech(server, a, { preview: true });
+  clock += 2000;
+  await server.api('/v1/devices/' + b.deviceId, undefined, {}, 'DELETE');
+  gate.resolve();
+  assert.equal((await first.response).status, 503);
+  assert.equal((await expired.response).status, 410);
+  assert.equal((await revoked.response).status, 401);
+  assert.equal((await valid.response).status, 200);
+  assert.deepEqual(calls, ['af_sarah', 'af_heart', 'af_heart']);
 });
 
 test('unavailable, corrupt, oversized and stalled Kokoro responses fail promptly without blocking delivery', async (t) => {
