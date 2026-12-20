@@ -20,6 +20,7 @@ import QuartzCore
         level = .floating
         hidesOnDeactivate = false
         canHide = false
+        acceptsMouseMovedEvents = true
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
@@ -34,9 +35,10 @@ import QuartzCore
         button.action = #selector(showListener)
         button.toolTip = title
         button.setAccessibilityLabel(title)
-        // An inactive panel still needs cursor updates over its visible portion.
-        button.addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .cursorUpdate],
-                                              owner: button, userInfo: nil))
+        // The panel never becomes key while the user hovers over it.
+        button.addTrackingArea(NSTrackingArea(rect: .zero, options: [
+            .activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved, .cursorUpdate
+        ], owner: button, userInfo: nil))
         clip.addSubview(button)
     }
 
@@ -60,6 +62,7 @@ import QuartzCore
         guard showing != show else { return }
         showing = show
         ignoresMouseEvents = !show
+        if !show { button.setHovered(false) }
         let destination = NSPoint(x: show ? 0 : frame.width, y: 0)
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             button.setFrameOrigin(destination)
@@ -93,15 +96,46 @@ private final class WaveformButton: NSButton {
         addCursorRect(visibleRect, cursor: .pointingHand)
     }
 
-    override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
+    private var hovered = false
+    @objc dynamic private var hoverAmount: CGFloat = 0 {
+        didSet { needsDisplay = true }
+    }
+
+    override class func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
+        if key == "hoverAmount" { return CABasicAnimation(keyPath: key) }
+        return super.defaultAnimation(forKey: key)
+    }
+
+    func setHovered(_ inside: Bool) {
+        if inside {
+            guard window?.ignoresMouseEvents == false else { return }
+            // AppKit can reset the cursor on a non-key panel between movement events.
+            NSCursor.pointingHand.set()
+        } else if hovered && NSCursor.current == .pointingHand {
+            NSCursor.arrow.set()
+        }
+        guard hovered != inside else { return }
+        hovered = inside
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
+            animator().hoverAmount = inside ? 1 : 0
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    override func mouseMoved(with event: NSEvent) { setHovered(true) }
+    override func cursorUpdate(with event: NSEvent) { setHovered(true) }
+    override func mouseExited(with event: NSEvent) { setHovered(false) }
 
     override func draw(_ dirtyRect: NSRect) {
         // Extend beyond the right edge to leave just the two left corners rounded.
         let shape = NSBezierPath(roundedRect: NSRect(x: 0.5, y: 0.5, width: bounds.width + 10,
                                                      height: bounds.height - 1), xRadius: 10, yRadius: 10)
-        NSColor(srgbRed: 0.05, green: 0.125, blue: 0.185, alpha: 0.94).setFill()
+        let idle = NSColor(srgbRed: 0.05, green: 0.125, blue: 0.185, alpha: 0.94)
+        let active = NSColor(srgbRed: 0.025, green: 0.36, blue: 0.38, alpha: 1)
+        (idle.blended(withFraction: hoverAmount, of: active) ?? idle).setFill()
         shape.fill()
-        NSColor.white.withAlphaComponent(0.22).setStroke()
+        NSColor.white.withAlphaComponent(0.22 + 0.34 * hoverAmount).setStroke()
         shape.stroke()
 
         let wave = NSBezierPath()
@@ -109,8 +143,9 @@ private final class WaveformButton: NSButton {
         wave.lineCapStyle = .round
         for (index, height) in [3, 8, 12, 6, 3].enumerated() {
             let x = bounds.midX + CGFloat(index - 2) * 2.8
-            wave.move(to: NSPoint(x: x, y: bounds.midY - CGFloat(height) / 2))
-            wave.line(to: NSPoint(x: x, y: bounds.midY + CGFloat(height) / 2))
+            let halfHeight = CGFloat(height) * (1 + 0.3 * hoverAmount) / 2
+            wave.move(to: NSPoint(x: x, y: bounds.midY - halfHeight))
+            wave.line(to: NSPoint(x: x, y: bounds.midY + halfHeight))
         }
         (isHighlighted ? NSColor.white : NSColor(srgbRed: 0.38, green: 0.95, blue: 0.87, alpha: 1)).setStroke()
         wave.stroke()
