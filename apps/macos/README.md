@@ -9,9 +9,10 @@ back to macOS English speech when generation or playback fails.
 Requires macOS 13+, Apple's Command Line Tools with a macOS 14.2 or newer SDK, and Tailscale for the private server.
 No Xcode project, Swift packages, or Node runtime are needed to run the app.
 
-From the repository root:
+From the repository root, create a local signing identity once on each Mac, then build:
 
 ```sh
+apps/macos/scripts/setup-signing.sh
 npm run build:macos
 open "apps/macos/build/Audio Notifications.app"
 ```
@@ -34,9 +35,37 @@ the pairing in Keychain. Secrets stay out of command-line arguments and build
 artifacts. Run the helper with the app closed. Each pairing creates a new server
 device; revoke an old Mac entry with the admin API if you intentionally pair again.
 
-Drag the built app into Applications to install it. The build targets the current
-Mac architecture and uses a local ad-hoc signature. Rebuilding or moving it may
-cause macOS to request Keychain access again.
+Quit the running app and drag the built app into Applications to install it.
+
+### Keeping Keychain access across builds
+
+Use `npm run build:macos` for updates. The setup script creates a local code-signing
+certificate and imports its non-exportable private key into your login Keychain.
+Only the public certificate fingerprint goes in
+`~/Library/Application Support/Audio Notifications/signing-identity`. This identity
+is for local builds. Setup does not install a trusted root or change the pairing.
+
+On the first signature, macOS may ask to let `codesign` use the imported key.
+On the first launch after switching from ad-hoc signing, it may also ask to let
+`AudioNotificationsPairing` read the saved pairing. Choose **Always Allow** on those
+prompts if you want to remember each approval. Microphone and system audio
+permissions are separate from Keychain access.
+
+The app reads and writes the pairing through a small XPC service. Each checks
+the other's identifier and signing certificate. macOS can tie Keychain approval
+to the exact executable even with a local certificate. The build reuses the signed
+service from the installed app or the last build while its sources are unchanged.
+Changing the service or removing both copies may require fresh approval.
+
+Keep the same certificate and private key. The build verifies the helper and app
+and checks updates against the installed app’s signing requirement. If the
+fingerprint file is lost, restore the original 40-character fingerprint from
+`security find-identity -p codesigning`. A self-signed identity can appear under
+matching identities without being trusted for distribution. If the key itself is
+lost, a new identity will need fresh approval.
+
+Run `apps/macos/scripts/test-signing.sh` to test two different signed binaries
+against a temporary Keychain item. It leaves the actual pairing untouched.
 
 ## Automatic agent notifications
 

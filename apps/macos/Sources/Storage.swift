@@ -24,20 +24,33 @@ enum ClientError: LocalizedError {
 }
 
 enum CredentialStore {
-    private static let query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "local.audio-notifications.macos",
-        kSecAttrAccount as String: "paired-device"
-    ]
+    // Keep the Keychain reader unchanged across UI and listener updates.
+    static func withService(_ perform: (PairingAccess) -> Void) throws {
+        let connection = NSXPCConnection(serviceName: PairingIdentity.service)
+        guard let requirement = PairingIdentity.requirement(for: PairingIdentity.service) else {
+            throw ClientError.message("Missing pairing service signing identity.")
+        }
+        connection.setCodeSigningRequirement(requirement)
+        connection.remoteObjectInterface = NSXPCInterface(with: PairingAccess.self)
+        connection.resume()
+        defer { connection.invalidate() }
+        var failure: Error?
+        let proxy = connection.synchronousRemoteObjectProxyWithErrorHandler { failure = $0 }
+        guard let service = proxy as? PairingAccess else {
+            throw ClientError.message("Pairing service unavailable.")
+        }
+        perform(service)
+        if let failure { throw failure }
+    }
 
     static func load() throws -> Credentials? {
-        var request = query
-        request[kSecReturnData as String] = true
-        request[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        var data: Data?
+        var status = errSecInternalComponent
+        try withService { service in
+            service.load { data = $0; status = $1 }
+        }
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data else {
+        guard status == errSecSuccess, let data else {
             throw ClientError.message("Could not read pairing from Keychain (\(status)).")
         }
         return try JSONDecoder().decode(Credentials.self, from: data)
@@ -45,12 +58,9 @@ enum CredentialStore {
 
     static func save(_ credentials: Credentials) throws {
         let data = try JSONEncoder().encode(credentials)
-        var status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if status == errSecItemNotFound {
-            var item = query
-            item[kSecValueData as String] = data
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            status = SecItemAdd(item as CFDictionary, nil)
+        var status = errSecInternalComponent
+        try withService { service in
+            service.save(data) { status = $0 }
         }
         guard status == errSecSuccess else {
             throw ClientError.message("Could not save pairing in Keychain (\(status)).")

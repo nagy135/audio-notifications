@@ -44,7 +44,7 @@ The initial Kokoro collection supports English. For other languages, turn off Ko
 
 ## Develop and build locally
 
-For the Mac app, run `npm run build:macos`, then open
+For the Mac app, run `apps/macos/scripts/setup-signing.sh` once per Mac. Build with `npm run build:macos`, then open
 `apps/macos/build/Audio Notifications.app`. Enter a one-use pairing code on first
 launch, or use `python3 apps/macos/scripts/pair.py` with the existing local producer
 config before opening it. Future launches listen automatically. See

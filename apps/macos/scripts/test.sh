@@ -13,7 +13,7 @@ cleanup() {
 trap cleanup EXIT
 xcrun swiftc apps/macos/Helpers/ToggleMarker.swift -o "$TEST_DIR/ToggleMarker"
 python3 apps/macos/Tests/test-marker.py "$TEST_DIR/ToggleMarker"
-listener_sources=(apps/macos/Sources/{API,Storage,History,SpeechMute,SpeechPlayer,Listener}.swift)
+listener_sources=(apps/macos/Sources/{API,Storage,History,SpeechMute,SpeechPlayer,Listener}.swift apps/macos/Pairing/Protocol.swift)
 if [[ "${1:-}" == "--ui" ]]; then
     xcrun swiftc -parse-as-library "${listener_sources[@]}" apps/macos/Sources/EdgeTab.swift apps/macos/Tests/EdgeTabTests.swift \
         -o "$TEST_DIR/edge-tab-tests"
