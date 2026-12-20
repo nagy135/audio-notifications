@@ -88,6 +88,27 @@ import QuartzCore
     }
 }
 
+// AppKit only sets the inactive app's local cursor. Resolve this private
+// WindowServer option at runtime so a missing symbol leaves normal AppKit
+// behavior intact. It affects only this process's connection.
+@MainActor private enum BackgroundCursor {
+    private typealias MainConnection = @convention(c) () -> Int32
+    private typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFBoolean) -> Int32
+
+    static let setEnabled: ((Bool) -> Void)? = {
+        guard let handle = dlopen(nil, RTLD_LAZY) else { return nil }
+        defer { dlclose(handle) }
+        guard let getID = dlsym(handle, "CGSMainConnectionID"),
+              let setProperty = dlsym(handle, "CGSSetConnectionProperty") else { return nil }
+        let connection = unsafeBitCast(getID, to: MainConnection.self)
+        let set = unsafeBitCast(setProperty, to: SetProperty.self)
+        return { enabled in
+            let id = connection()
+            _ = set(id, id, "SetsCursorInBackground" as CFString, enabled ? kCFBooleanTrue : kCFBooleanFalse)
+        }
+    }()
+}
+
 private final class WaveformButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -109,10 +130,11 @@ private final class WaveformButton: NSButton {
     func setHovered(_ inside: Bool) {
         if inside {
             guard window?.ignoresMouseEvents == false else { return }
-            // AppKit can reset the cursor on a non-key panel between movement events.
+            if !hovered { BackgroundCursor.setEnabled?(true) }
             NSCursor.pointingHand.set()
-        } else if hovered && NSCursor.current == .pointingHand {
-            NSCursor.arrow.set()
+        } else if hovered {
+            if NSCursor.current == .pointingHand { NSCursor.arrow.set() }
+            BackgroundCursor.setEnabled?(false)
         }
         guard hovered != inside else { return }
         hovered = inside

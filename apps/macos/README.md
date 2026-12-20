@@ -47,8 +47,11 @@ or minimizing the window leaves the marker in place. The command-line pairing
 flow does not create it.
 
 When the app is in the background, a 22 × 36 point waveform tab slides in at
-the right edge of the primary display. Hover for a pointing hand and click to
+the right edge of the primary display. Hover to highlight the tab and click to
 bring the listener forward, including when minimized or hidden. The tab slides away when the app is active.
+While hovered, the tab uses the private WindowServer connection property
+`SetsCursorInBackground` to show a pointing hand without taking focus. If a
+macOS update removes this option, the highlight and click still work.
 Reduce Motion disables the slide.
 
 ## Controls and behavior
