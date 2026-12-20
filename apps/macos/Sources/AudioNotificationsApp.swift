@@ -159,12 +159,20 @@ private struct PairingView: View {
     }
 }
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let marker = NotificationMarker()
+    private var edgeTab: EdgeTab?
     private var listener: Listener!
     private var window: NSWindow!
     private var resumeAfterSleep = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        marker.start { message in
+            let alert = NSAlert()
+            alert.messageText = "Audio Notifications"
+            alert.informativeText = message
+            alert.runModal()
+        }
         listener = Listener()
         do {
             if let credentials = try CredentialStore.load() { try listener.configure(credentials) }
@@ -172,13 +180,14 @@ private struct PairingView: View {
         installMenu()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 660),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.delegate = self
         window.title = "Audio Notifications"
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: ListenerCard(listener: listener))
         window.center()
         window.setFrameAutosaveName("AudioNotificationsWindow")
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        edgeTab = EdgeTab(window: window)
+        edgeTab?.showListener()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(willSleep),
                                                           name: NSWorkspace.willSleepNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wokeUp),
@@ -216,14 +225,26 @@ private struct PairingView: View {
         NSApp.mainMenu = menu
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) { edgeTab?.updateVisibility() }
+    func applicationDidResignActive(_ notification: Notification) { edgeTab?.updateVisibility() }
+    func applicationDidHide(_ notification: Notification) { edgeTab?.updateVisibility() }
+    func applicationDidUnhide(_ notification: Notification) { edgeTab?.updateVisibility() }
+    func applicationDidChangeScreenParameters(_ notification: Notification) { edgeTab?.updateVisibility() }
+    func windowDidMiniaturize(_ notification: Notification) { edgeTab?.updateVisibility() }
+    func windowDidDeminiaturize(_ notification: Notification) { edgeTab?.updateVisibility() }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        window.makeKeyAndOrderFront(nil)
+        edgeTab?.showListener()
         return true
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    // The floating tab must never keep the listener alive after the main window closes.
+    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
 
-    func applicationWillTerminate(_ notification: Notification) { listener.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        marker.stop()
+        listener?.stop()
+    }
 }
 
 @main struct AudioNotificationsApp {

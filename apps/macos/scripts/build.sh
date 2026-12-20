@@ -4,6 +4,9 @@ cd "$(dirname "$0")/.."
 
 APP="$PWD/build/Audio Notifications.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+xcrun swiftc Helpers/ToggleMarker.swift -o "$APP/Contents/MacOS/ToggleMarker" \
+    -target "$(uname -m)-apple-macosx13.0" -O
+codesign --force --sign - "$APP/Contents/MacOS/ToggleMarker"
 xcrun swiftc -parse-as-library Sources/*.swift \
     -o "$APP/Contents/MacOS/AudioNotifications" \
     -target "$(uname -m)-apple-macosx13.0" \

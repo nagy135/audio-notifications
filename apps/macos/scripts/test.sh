@@ -11,6 +11,13 @@ cleanup() {
     rm -rf "$TEST_DIR"
 }
 trap cleanup EXIT
+xcrun swiftc apps/macos/Helpers/ToggleMarker.swift -o "$TEST_DIR/ToggleMarker"
+python3 apps/macos/Tests/test-marker.py "$TEST_DIR/ToggleMarker"
+if [[ "${1:-}" == "--ui" ]]; then
+    xcrun swiftc -parse-as-library apps/macos/Sources/EdgeTab.swift apps/macos/Tests/EdgeTabTests.swift \
+        -o "$TEST_DIR/edge-tab-tests"
+    "$TEST_DIR/edge-tab-tests"
+fi
 xcrun swiftc -parse-as-library apps/macos/Sources/{API,Storage,History,SpeechMute,SpeechPlayer,Listener}.swift \
     apps/macos/Tests/Integration.swift -o "$TEST_DIR/integration" \
     -target "$(uname -m)-apple-macosx13.0" -framework AVFoundation -framework Security

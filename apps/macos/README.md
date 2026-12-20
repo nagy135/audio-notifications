@@ -17,7 +17,7 @@ open "apps/macos/build/Audio Notifications.app"
 ```
 
 On first launch, enter a one-use pairing code and click **Pair & listen**.
-Generate the code with the existing `audio-notify` helper's `pair-code` command.
+Generate the code with the existing `audio-notify-toggle` helper's `pair-code` command.
 The prefilled server is `https://nixpi.tail6650cb.ts.net:8444`.
 
 If this Mac already has `~/.config/audio-notifications/client.json`, you can pair
@@ -37,6 +37,19 @@ device; revoke an old Mac entry with the admin API if you intentionally pair aga
 Drag the built app into Applications to install it. The build targets the current
 Mac architecture and uses a local ad-hoc signature. Rebuilding or moving it may
 cause macOS to request Keychain access again.
+
+## Automatic agent notifications
+
+Opening Audio Notifications creates `~/.cache/audio-notify-toggle-enabled`. Quitting
+removes it. The bundled helper also cleans up if the app crashes and restores the
+marker if it is deleted while the app runs. Pausing playback, losing the connection
+or minimizing the window leaves the marker in place. The command-line pairing
+flow does not create it.
+
+When the app is in the background, a 22 × 36 point waveform tab slides in at
+the right edge of the primary display. Hover for a pointing hand and click to
+bring the listener forward, including when minimized or hidden. The tab slides away when the app is active.
+Reduce Motion disables the slide.
 
 ## Controls and behavior
 
@@ -101,6 +114,9 @@ or permission is denied, speech can still play alongside other audio.
 ```sh
 npm run test:macos
 ```
+
+The marker test uses Python 3 and a temporary directory. In a Mac login session,
+run `npm run test:macos -- --ui` to also exercise the tab with a blank test window.
 
 Tests compile the actual Swift listener and run it against an isolated instance of
 the existing server and a mock Kokoro worker. Controlled speech output verifies
