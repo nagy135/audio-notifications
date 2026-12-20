@@ -194,9 +194,14 @@ import Foundation
 
         listener.useKokoro = false
         speechAfterRelaunch.hold = true
-        listener.replay(recorded)
+        listener.toggleReplay(recorded)
         try await wait("replay started") { speechAfterRelaunch.pending != nil }
-        listener.stopReplay()
+        assert(listener.replayID == recorded.id)
+        let other = listener.messages[0]
+        listener.toggleReplay(other)
+        try await wait("switch replay") { speechAfterRelaunch.pending != nil }
+        assert(listener.replayID == other.id && speechAfterRelaunch.spoken.last == other.text)
+        listener.toggleReplay(other)
         assert(listener.replayID == nil && speechAfterRelaunch.pending == nil)
         listener.replay(recorded)
         try await wait("second replay started") { speechAfterRelaunch.pending != nil }

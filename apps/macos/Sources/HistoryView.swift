@@ -63,7 +63,8 @@ struct HistoryView: View {
                                 ForEach(day.groups) { group in
                                     ThreadRows(group: group, folded: $folded[day.id],
                                                filtering: !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                                               playingID: listener.active?.id ?? listener.replayID) { selected = $0 }
+                                               activeID: listener.active?.id, replayID: listener.replayID,
+                                               toggleReplay: listener.toggleReplay) { selected = $0 }
                                 }
                             } header: {
                                 TimelineView(.everyMinute) { context in
@@ -98,7 +99,9 @@ private struct ThreadRows: View {
     let group: HistoryDay.Group
     @Binding var folded: Set<HistoryDay.Group.Key>?
     let filtering: Bool
-    let playingID: String?
+    let activeID: String?
+    let replayID: String?
+    let toggleReplay: (HistoryMessage) -> Void
     let select: (Selection) -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -129,7 +132,8 @@ private struct ThreadRows: View {
         if !collapsed {
             ForEach(group.messages) { message in
                 MessageRow(message: message, color: color, first: message.id == group.messages.first?.id,
-                           last: message.id == group.messages.last?.id, playing: playingID == message.id) {
+                           last: message.id == group.messages.last?.id, activeID: activeID,
+                           replaying: replayID == message.id, toggleReplay: { toggleReplay(message) }) {
                     select(Selection(record: message, colorIndex: group.colorIndex))
                 }
             }
@@ -143,39 +147,59 @@ private struct MessageRow: View {
     let color: Color
     let first: Bool
     let last: Bool
-    let playing: Bool
+    let activeID: String?
+    let replaying: Bool
+    let toggleReplay: () -> Void
     let open: () -> Void
     @State private var hovered = false
 
     var body: some View {
-        Button(action: open) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(message.receivedAt, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-                    .font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
-                    .frame(width: 41, alignment: .trailing).lineLimit(1)
-                Text(message.text).font(.system(size: 14)).lineSpacing(2).lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: playing ? "waveform" : "chevron.right")
-                    .font(.caption.bold()).foregroundStyle(playing ? color : .secondary)
+        let live = activeID == message.id
+        HStack(spacing: 0) {
+            Button(action: open) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(message.receivedAt, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+                        .font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+                        .frame(width: 41, alignment: .trailing).lineLimit(1)
+                    Text(message.text).font(.system(size: 14)).lineSpacing(2).lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.leading, 42).padding(.vertical, 9)
+                .contentShape(Rectangle())
             }
-            .padding(.leading, 22).padding(.vertical, 9)
-            .overlay(alignment: .leading) {
-                GeometryReader { proxy in
-                    let center: CGFloat = 18
-                    Path { path in
-                        path.move(to: CGPoint(x: 7, y: first ? center : 0))
-                        path.addLine(to: CGPoint(x: 7, y: last ? center : proxy.size.height))
-                    }.stroke(color.opacity(0.5), lineWidth: 1.5)
-                    Circle().fill(color).frame(width: 7, height: 7).position(x: 7, y: center)
-                }.frame(width: 14)
+            .accessibilityHint("Open full message and replay controls")
+
+            if live {
+                Image(systemName: "waveform")
+                    .foregroundStyle(color)
+                    .frame(width: 36, height: 32)
+                    .accessibilityLabel("Playing notification")
+            } else {
+                Button(action: toggleReplay) {
+                    Image(systemName: replaying ? "stop.fill" : "play.fill")
+                        .foregroundStyle(replaying ? color : .secondary)
+                        .frame(width: 36, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .disabled(activeID != nil)
+                .accessibilityLabel(replaying ? "Stop replay" : "Replay message")
+                .help(replaying ? "Stop replay" : "Replay message")
             }
-            .padding(.horizontal, 20)
-            .background(color.opacity(hovered || playing ? 0.09 : 0))
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.trailing, 10)
+        .overlay(alignment: .leading) {
+            GeometryReader { proxy in
+                let center: CGFloat = 18
+                Path { path in
+                    path.move(to: CGPoint(x: 7, y: first ? center : 0))
+                    path.addLine(to: CGPoint(x: 7, y: last ? center : proxy.size.height))
+                }.stroke(color.opacity(0.5), lineWidth: 1.5)
+                Circle().fill(color).frame(width: 7, height: 7).position(x: 7, y: center)
+            }.frame(width: 14).padding(.leading, 20).allowsHitTesting(false)
+        }
+        .background(color.opacity(hovered || live || replaying ? 0.09 : 0))
         .onHover { hovered = $0 }
-        .accessibilityHint("Open full message and replay controls")
     }
 }
 
@@ -211,9 +235,7 @@ struct MessageDetail: View {
             }
             Divider()
             HStack {
-                Button {
-                    if playing { listener.stopReplay() } else { listener.replay(record) }
-                } label: {
+                Button { listener.toggleReplay(record) } label: {
                     Label(playing ? "Stop replay" : "Replay", systemImage: playing ? "stop.fill" : "play.fill")
                 }
                 .buttonStyle(.borderedProminent)

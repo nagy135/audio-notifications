@@ -44,6 +44,7 @@ struct ListenerCard: View {
                     .padding(.horizontal, 20).padding(.vertical, 16)
                     HistoryView(listener: listener)
                     Divider()
+                    if !listener.replayError.isEmpty { warning(listener.replayError) }
                     if !listener.historyError.isEmpty { warning(listener.historyError) }
                     if !listener.error.isEmpty { warning(listener.error) }
                     PlaybackControls(listener: listener, mute: listener.mute)

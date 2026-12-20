@@ -49,9 +49,10 @@ cause macOS to request Keychain access again.
 - Resize the window or use Command-F to find a message, thread title or thread ID.
   Each local calendar day shows the most recently active thread first. Click a
   thread title to collapse its messages. Search includes collapsed messages.
-- Click a message to read or copy the full text. **Replay** works while paused or
-  offline. **Stop replay**, closing the sheet, or an incoming notification stops
-  replay. Replaying a message leaves its delivery receipt and history unchanged.
+- Click the play button on the right of a message to replay it, or click the
+  message text to open details. During replay, the play button changes to Stop.
+  Replay works while paused or offline and leaves delivery receipts and history
+  unchanged. Closing details or receiving a new notification stops replay.
 - Network failures retry automatically with delays from one to thirty seconds.
   Wake from system sleep restarts the connection. Revocation or a replacement
   connection stops retries and displays an explanation.

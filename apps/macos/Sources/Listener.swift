@@ -232,6 +232,10 @@ import Foundation
         }
     }
 
+    func toggleReplay(_ record: HistoryMessage) {
+        if replayID == record.id { stopReplay() } else { replay(record) }
+    }
+
     // Local playback never enters the delivery or acknowledgement path.
     func replay(_ record: HistoryMessage) {
         guard active == nil else { return }
