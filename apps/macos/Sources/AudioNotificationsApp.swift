@@ -27,9 +27,7 @@ struct ListenerCard: View {
                             Text(statusDetail).font(.system(size: 12)).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button {
-                            if listener.listening { listener.stop() } else { listener.start() }
-                        } label: {
+                        Button(action: listener.toggleListening) {
                             Label(listener.listening ? "Pause listening" : "Resume listening",
                                   systemImage: listener.listening ? "pause.fill" : "play.fill")
                         }
@@ -186,7 +184,7 @@ private struct PairingView: View {
         window.contentView = NSHostingView(rootView: ListenerCard(listener: listener))
         window.center()
         window.setFrameAutosaveName("AudioNotificationsWindow")
-        edgeTab = EdgeTab(window: window)
+        edgeTab = EdgeTab(window: window, listener: listener)
         edgeTab?.showListener()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(willSleep),
                                                           name: NSWorkspace.willSleepNotification, object: nil)

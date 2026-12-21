@@ -78,6 +78,10 @@ import Foundation
         } catch { self.error = error.localizedDescription }
     }
 
+    func toggleListening() {
+        if listening { stop() } else { start() }
+    }
+
     func start() {
         guard credentials != nil, !listening else { return }
         listening = true

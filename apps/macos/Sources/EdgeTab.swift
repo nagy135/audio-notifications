@@ -1,16 +1,24 @@
 import AppKit
+import Combine
 import QuartzCore
 
 /// A nonactivating panel so the first click reaches the button while another app is active.
 @MainActor final class EdgeTab: NSPanel {
     private let button: WaveformButton
+    private let speaker: TabButton
+    private let listener: Listener
+    private var observation: AnyCancellable?
+    private var hovered = false
     private let listenerWindow: NSWindow
     private var showing = false
 
-    init(window: NSWindow) {
+    init(window: NSWindow, listener: Listener) {
+        self.listener = listener
         let frame = NSRect(x: 0, y: 0, width: 22, height: 36)
         listenerWindow = window
         button = WaveformButton(frame: frame.offsetBy(dx: frame.width, dy: 0))
+        let speakerFrame = NSRect(x: 0, y: 0, width: frame.width, height: 30)
+        speaker = TabButton(frame: speakerFrame.offsetBy(dx: 0, dy: speakerFrame.height))
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         title = "Show Audio Notifications"
@@ -29,18 +37,106 @@ import QuartzCore
         clip.wantsLayer = true
         clip.layer?.masksToBounds = true
         contentView = clip
+        button.autoresizingMask = [.minYMargin]
         button.isBordered = false
         button.title = ""
         button.target = self
         button.action = #selector(showListener)
         button.toolTip = title
         button.setAccessibilityLabel(title)
-        // The panel never becomes key while the user hovers over it.
-        button.addTrackingArea(NSTrackingArea(rect: .zero, options: [
-            .activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved, .cursorUpdate
-        ], owner: button, userInfo: nil))
         clip.addSubview(button)
+
+        // Reveal the speaker from behind the waveform, never over it.
+        let drawer = NSView(frame: NSRect(x: 0, y: 0, width: frame.width, height: 0))
+        drawer.autoresizingMask = [.height]
+        drawer.wantsLayer = true
+        drawer.layer?.masksToBounds = true
+        clip.addSubview(drawer)
+        speaker.contentTintColor = .white
+        speaker.title = ""
+        speaker.isBordered = false
+        speaker.imagePosition = .imageOnly
+        speaker.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        speaker.target = self
+        speaker.action = #selector(toggleListening)
+        drawer.addSubview(speaker)
+
+        // Track both controls together so crossing the seam keeps the drawer open.
+        clip.addTrackingArea(NSTrackingArea(rect: .zero, options: [
+            .activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved, .cursorUpdate
+        ], owner: self, userInfo: nil))
+        observation = listener.$listening.combineLatest(listener.$credentials).sink { [weak self] listening, credentials in
+            guard let self else { return }
+            let label = listening ? "Pause listening" : "Resume listening"
+            self.speaker.image = NSImage(systemSymbolName: listening ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                                         accessibilityDescription: label)
+            self.speaker.toolTip = label
+            self.speaker.setAccessibilityLabel(label)
+            self.speaker.isEnabled = credentials != nil
+            self.button.paused = !listening && credentials != nil
+        }
     }
+
+    @objc private func toggleListening() {
+        guard hovered else { return }
+        listener.toggleListening()
+    }
+
+    private func resizeDrawer(_ expanded: Bool) {
+        var rect = frame
+        let height = button.frame.height + (expanded ? speaker.frame.height : 0)
+        guard rect.height != height else { return }
+        rect.origin.y = rect.maxY - height
+        rect.size.height = height
+        setFrame(rect, display: true)
+    }
+
+    private func setHovered(_ inside: Bool) {
+        if inside {
+            guard showing else { return }
+            if !hovered { BackgroundCursor.setEnabled?(true) }
+            NSCursor.pointingHand.set()
+        } else if hovered {
+            if NSCursor.current == .pointingHand { NSCursor.arrow.set() }
+            BackgroundCursor.setEnabled?(false)
+        }
+        guard hovered != inside else { return }
+        hovered = inside
+        button.setHovered(inside)
+        guard speaker.isEnabled else { return }
+        if inside { resizeDrawer(true) }
+        let destination = NSPoint(x: 0, y: inside ? 0 : speaker.frame.height)
+        if !showing || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            speaker.setFrameOrigin(destination)
+            resizeDrawer(inside)
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            speaker.animator().setFrameOrigin(destination)
+        } completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.hovered == inside else { return }
+                // Give the desktop its hit area back once the speaker has slid away.
+                if !inside { self.resizeDrawer(false) }
+                self.invalidateShadow()
+            }
+        }
+    }
+
+    private func updateHover(with event: NSEvent) {
+        // A panel can receive a final mouseMoved outside its tracking area after mouseExited.
+        // While the drawer slides away, only the waveform can reopen it.
+        let height = hovered ? frame.height : button.frame.height
+        let region = NSRect(x: 0, y: frame.height - height, width: frame.width, height: height)
+        setHovered(NSMouseInRect(event.locationInWindow, region, false))
+    }
+
+    override func mouseEntered(with event: NSEvent) { updateHover(with: event) }
+    override func mouseMoved(with event: NSEvent) { updateHover(with: event) }
+    override func cursorUpdate(with event: NSEvent) { updateHover(with: event) }
+    override func mouseExited(with event: NSEvent) { setHovered(false) }
 
     @objc func showListener() {
         if NSApp.isHidden { NSApp.unhide(nil) }
@@ -62,7 +158,11 @@ import QuartzCore
         guard showing != show else { return }
         showing = show
         ignoresMouseEvents = !show
-        if !show { button.setHovered(false) }
+        if !show {
+            setHovered(false)
+            // Focus can change while the drawer is already sliding closed.
+            resizeDrawer(false)
+        }
         let destination = NSPoint(x: show ? 0 : frame.width, y: 0)
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             button.setFrameOrigin(destination)
@@ -109,7 +209,7 @@ import QuartzCore
     }()
 }
 
-private final class WaveformButton: NSButton {
+private class TabButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func resetCursorRects() {
@@ -117,7 +217,28 @@ private final class WaveformButton: NSButton {
         addCursorRect(visibleRect, cursor: .pointingHand)
     }
 
-    private var hovered = false
+    func drawTab(hoverAmount: CGFloat) {
+        // Extend beyond the right edge to leave just the two left corners rounded.
+        let shape = NSBezierPath(roundedRect: NSRect(x: 0.5, y: 0.5, width: bounds.width + 10,
+                                                     height: bounds.height - 1), xRadius: 10, yRadius: 10)
+        let idle = NSColor(srgbRed: 0.05, green: 0.125, blue: 0.185, alpha: 0.94)
+        let active = NSColor(srgbRed: 0.025, green: 0.36, blue: 0.38, alpha: 1)
+        (idle.blended(withFraction: hoverAmount, of: active) ?? idle).setFill()
+        shape.fill()
+        NSColor.white.withAlphaComponent(0.22 + 0.34 * hoverAmount).setStroke()
+        shape.stroke()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawTab(hoverAmount: isHighlighted ? 1 : 0)
+        super.draw(dirtyRect)
+    }
+}
+
+private final class WaveformButton: TabButton {
+    var paused = false {
+        didSet { needsDisplay = true }
+    }
     @objc dynamic private var hoverAmount: CGFloat = 0 {
         didSet { needsDisplay = true }
     }
@@ -128,38 +249,14 @@ private final class WaveformButton: NSButton {
     }
 
     func setHovered(_ inside: Bool) {
-        if inside {
-            guard window?.ignoresMouseEvents == false else { return }
-            if !hovered { BackgroundCursor.setEnabled?(true) }
-            NSCursor.pointingHand.set()
-        } else if hovered {
-            if NSCursor.current == .pointingHand { NSCursor.arrow.set() }
-            BackgroundCursor.setEnabled?(false)
-        }
-        guard hovered != inside else { return }
-        hovered = inside
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
             animator().hoverAmount = inside ? 1 : 0
         }
     }
 
-    override func mouseEntered(with event: NSEvent) { setHovered(true) }
-    override func mouseMoved(with event: NSEvent) { setHovered(true) }
-    override func cursorUpdate(with event: NSEvent) { setHovered(true) }
-    override func mouseExited(with event: NSEvent) { setHovered(false) }
-
     override func draw(_ dirtyRect: NSRect) {
-        // Extend beyond the right edge to leave just the two left corners rounded.
-        let shape = NSBezierPath(roundedRect: NSRect(x: 0.5, y: 0.5, width: bounds.width + 10,
-                                                     height: bounds.height - 1), xRadius: 10, yRadius: 10)
-        let idle = NSColor(srgbRed: 0.05, green: 0.125, blue: 0.185, alpha: 0.94)
-        let active = NSColor(srgbRed: 0.025, green: 0.36, blue: 0.38, alpha: 1)
-        (idle.blended(withFraction: hoverAmount, of: active) ?? idle).setFill()
-        shape.fill()
-        NSColor.white.withAlphaComponent(0.22 + 0.34 * hoverAmount).setStroke()
-        shape.stroke()
-
+        drawTab(hoverAmount: hoverAmount)
         let wave = NSBezierPath()
         wave.lineWidth = 1.5
         wave.lineCapStyle = .round
@@ -169,7 +266,18 @@ private final class WaveformButton: NSButton {
             wave.move(to: NSPoint(x: x, y: bounds.midY - halfHeight))
             wave.line(to: NSPoint(x: x, y: bounds.midY + halfHeight))
         }
-        (isHighlighted ? NSColor.white : NSColor(srgbRed: 0.38, green: 0.95, blue: 0.87, alpha: 1)).setStroke()
+        let mint = NSColor(srgbRed: 0.38, green: 0.95, blue: 0.87, alpha: 1)
+        (paused ? NSColor.systemOrange : isHighlighted ? .white : mint).setStroke()
         wave.stroke()
+
+        if paused {
+            let slash = NSBezierPath()
+            slash.lineWidth = 1.75
+            slash.lineCapStyle = .round
+            slash.move(to: NSPoint(x: bounds.midX - 7, y: bounds.midY - 7))
+            slash.line(to: NSPoint(x: bounds.midX + 7, y: bounds.midY + 7))
+            NSColor.white.setStroke()
+            slash.stroke()
+        }
     }
 }

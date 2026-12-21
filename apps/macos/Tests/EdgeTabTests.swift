@@ -9,7 +9,10 @@ import AppKit
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 140, height: 70),
                               styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Edge tab test"
-        let tab = EdgeTab(window: window)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let listener = Listener(receiptDirectory: directory)
+        let tab = EdgeTab(window: window, listener: listener)
         let button = tab.contentView!.subviews.first as! NSButton
         func wait(_ seconds: TimeInterval) {
             RunLoop.main.run(until: Date().addingTimeInterval(seconds))
@@ -22,7 +25,7 @@ import AppKit
         precondition(tab.frame.maxX == NSScreen.screens.first!.visibleFrame.maxX)
         precondition(button.frame.minX == 0 && button.acceptsFirstMouse(for: nil))
         precondition(tab.acceptsMouseMovedEvents && !tab.isKeyWindow)
-        precondition(button.trackingAreas.contains {
+        precondition(tab.contentView!.trackingAreas.contains {
             $0.options.contains([.cursorUpdate, .activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved])
         })
 
@@ -31,10 +34,14 @@ import AppKit
             button.cacheDisplay(in: button.bounds, to: bitmap)
             return bitmap.tiffRepresentation!
         }
-        func crossing(_ type: NSEvent.EventType) -> NSEvent {
-            NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+        func crossing(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
+            NSEvent.enterExitEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
                                    windowNumber: tab.windowNumber, context: nil, eventNumber: 0,
                                    trackingNumber: 0, userData: nil)!
+        }
+        func move(to point: NSPoint) {
+            tab.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
+                timestamp: 0, windowNumber: tab.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
         }
         // NSCursor.current is process-local. Check the cursor WindowServer displays
         // while a different application owns keyboard focus.
@@ -45,35 +52,80 @@ import AppKit
             let hand = NSCursor.pointingHand
             return visible.hotSpot == hand.hotSpot && visible.image.size == hand.image.size
         }
-        let enter = crossing(.mouseEntered)
-        let exit = crossing(.mouseExited)
-        button.mouseExited(with: exit)
+        var enter: NSEvent { crossing(.mouseEntered, at: NSPoint(x: 11, y: tab.frame.height - 18)) }
+        let exit = crossing(.mouseExited, at: NSPoint(x: -1, y: 15))
+        let collapsed = tab.frame
+        tab.mouseEntered(with: enter)
+        wait(0.2)
+        precondition(tab.frame == collapsed, "Unpaired tab should only open the app")
+        tab.mouseExited(with: exit)
+        try! listener.configure(Credentials(url: "http://127.0.0.1:1", deviceId: UUID().uuidString, token: "test"))
+        listener.start()
         wait(0.2)
         let idle = image()
-        button.mouseEntered(with: enter)
+        tab.mouseEntered(with: enter)
         // Check immediately, before real pointer movement in the foreground
         // application can supersede this test's synthetic mouse entry.
         precondition(!app.isActive && NSCursor.current == .pointingHand)
         precondition(systemShowsHand(), "The inactive app did not change the visible cursor")
         wait(0.2)
         precondition(image() != idle && !tab.isKeyWindow)
-        button.mouseExited(with: exit)
+        precondition(tab.frame.maxY == collapsed.maxY && tab.frame.height > collapsed.height)
+        let clip = tab.contentView!
+        precondition(clip.hitTest(NSPoint(x: 11, y: tab.frame.height - 18)) === button)
+        let speaker = clip.hitTest(NSPoint(x: 11, y: 15)) as! NSButton
+        precondition(speaker !== button && speaker.acceptsFirstMouse(for: nil))
+        let expanded = tab.frame
+        let outsideWaveform = NSPoint(x: -1, y: expanded.height - 18)
+        tab.mouseExited(with: crossing(.mouseExited, at: outsideWaveform))
+        move(to: outsideWaveform)
+        wait(0.25)
+        precondition(tab.frame == collapsed, "Leaving the waveform must close the drawer")
+        tab.mouseEntered(with: enter)
+        wait(0.2)
+        move(to: NSPoint(x: 11, y: 15))
+        wait(0.2)
+        precondition(tab.frame == expanded, "Moving down to the speaker must keep the drawer open")
+        precondition(speaker.toolTip == "Pause listening" && speaker.image != nil)
+        let pauseIcon = speaker.image
+        let listeningWaveform = image()
+        speaker.performClick(nil)
+        precondition(!listener.listening && speaker.toolTip == "Resume listening" && speaker.image != nil)
+        precondition(image() != listeningWaveform)
+        precondition(speaker.image != pauseIcon && !app.isActive && !window.isVisible && !tab.isKeyWindow)
+        speaker.performClick(nil)
+        precondition(listener.listening && speaker.toolTip == "Pause listening")
+        precondition(image() == listeningWaveform)
+        listener.stop()
+        precondition(speaker.toolTip == "Resume listening")
+        listener.start()
+        precondition(speaker.toolTip == "Pause listening")
+        tab.mouseExited(with: exit)
+        wait(0.04)
+        tab.mouseEntered(with: enter)
+        wait(0.25)
+        precondition(clip.hitTest(NSPoint(x: 11, y: 15)) === speaker)
+        tab.mouseExited(with: exit)
+        move(to: exit.locationInWindow)
+        // Re-entering from the side during collapse must not reopen the speaker.
+        tab.mouseEntered(with: crossing(.mouseEntered, at: NSPoint(x: 11, y: 15)))
         precondition(NSCursor.current != .pointingHand)
         wait(0.2)
-        precondition(image() == idle)
-        button.mouseEntered(with: enter)
+        precondition(image() == idle && tab.frame == collapsed)
+        tab.mouseEntered(with: enter)
 
         tab.setShown(false)
         precondition(NSCursor.current != .pointingHand)
         wait(0.04)
         tab.setShown(true)
         wait(0.35)
-        precondition(tab.isVisible && !tab.ignoresMouseEvents && button.frame.minX == 0)
+        precondition(tab.isVisible && !tab.ignoresMouseEvents && button.frame.minX == 0 && tab.frame == collapsed)
         button.performClick(nil)
         wait(0.35)
         precondition(window.isVisible && !tab.isVisible && tab.ignoresMouseEvents)
         precondition(button.frame.minX == tab.frame.width)
+        listener.stop()
         window.orderOut(nil)
-        print("PASS: tab geometry, hover appearance, system hand cursor while inactive, rapid reversal and click to show listener")
+        print("PASS: tab geometry, hover drawer, pause/resume without focus, system hand cursor while inactive, rapid reversal and click to show listener")
     }
 }
