@@ -26,7 +26,7 @@ import AppKit
         /// The waveform's left edge within the panel.
         var offset: CGFloat { button.convert(button.bounds, to: nil).minX }
         /// A point on the waveform's column, whichever way the panel has grown.
-        func column(_ y: CGFloat) -> NSPoint { NSPoint(x: tab.frame.width - 11, y: y) }
+        func column(_ y: CGFloat) -> NSPoint { NSPoint(x: tab.frame.width - 14, y: y) }
         func wait(_ seconds: TimeInterval) {
             RunLoop.main.run(until: Date().addingTimeInterval(seconds))
         }
@@ -34,7 +34,7 @@ import AppKit
         tab.setShown(true)
         wait(0.35)
         precondition(tab.isVisible && !tab.ignoresMouseEvents)
-        precondition(tab.frame.size == NSSize(width: 22, height: 36))
+        precondition(tab.frame.size == NSSize(width: 28, height: 36))
         precondition(tab.frame.maxX == NSScreen.screens.first!.visibleFrame.maxX)
         precondition(offset == 0 && button.acceptsFirstMouse(for: nil))
         precondition(tab.acceptsMouseMovedEvents && !tab.isKeyWindow)
@@ -89,6 +89,16 @@ import AppKit
             return CGFloat(opaque) * tab.frame.width / CGFloat(bitmap.pixelsWide)
         }
         let idle = image()
+        listener.macOnly = false
+        let normal = image()
+        listener.stop()
+        let paused = image()
+        listener.macOnly = true
+        let pausedMacOnly = image()
+        precondition(Set([normal, idle, paused, pausedMacOnly]).count == 4,
+                     "The collapsed waveform must distinguish listening and routing independently")
+        listener.start()
+        precondition(image() == idle)
         tab.mouseEntered(with: enter)
         // Check immediately, before real pointer movement in the foreground
         // application can supersede this test's synthetic mouse entry.
@@ -99,14 +109,19 @@ import AppKit
         precondition(tab.frame.maxY == collapsed.maxY && tab.frame.height > collapsed.height)
         let clip = tab.contentView!
         precondition(clip.hitTest(column(tab.frame.height - 18)) === button)
-        precondition(tab.frame.maxX == collapsed.maxX && tab.frame.size == NSSize(width: 44, height: 96))
+        precondition(tab.frame.maxX == collapsed.maxX && tab.frame.size == NSSize(width: 50, height: 96))
         precondition(clip.hitTest(NSPoint(x: 11, y: tab.frame.height - 18)) === minimizer && minimizer.acceptsFirstMouse(for: nil))
         let speaker = clip.hitTest(column(45)) as! NSButton
         precondition(speaker !== button && speaker.acceptsFirstMouse(for: nil))
         let laptop = clip.hitTest(column(15)) as! NSButton
         precondition(laptop !== speaker && laptop.image != nil && laptop.acceptsFirstMouse(for: nil))
         precondition(listener.macOnly && laptop.toolTip == "Turn off Mac only")
+        let laptopIcon = laptop.image
+        let selectedLaptop = image(of: laptop)
+        let framedWaveform = image()
         laptop.performClick(nil)
+        precondition(image() != framedWaveform)
+        precondition(laptop.image === laptopIcon && image(of: laptop) != selectedLaptop)
         precondition(!listener.macOnly && laptop.toolTip == "Turn on Mac only")
         precondition(!Listener(defaults: defaults).macOnly && !app.isActive && !tab.isKeyWindow)
         listener.macOnly = true
@@ -136,14 +151,16 @@ import AppKit
         wait(0.2)
         precondition(speaker.toolTip == "Pause listening" && speaker.image != nil)
         let pauseIcon = speaker.image
+        let unselectedSpeaker = image(of: speaker)
         let listeningWaveform = image()
         speaker.performClick(nil)
         precondition(!listener.listening && speaker.toolTip == "Resume listening" && speaker.image != nil)
         precondition(image() != listeningWaveform)
-        precondition(speaker.image != pauseIcon && !app.isActive && !window.isVisible && !tab.isKeyWindow)
+        precondition(speaker.image === pauseIcon && image(of: speaker) != unselectedSpeaker)
+        precondition(!app.isActive && !window.isVisible && !tab.isKeyWindow)
         speaker.performClick(nil)
         precondition(listener.listening && speaker.toolTip == "Pause listening")
-        precondition(image() == listeningWaveform)
+        precondition(image() == listeningWaveform && image(of: speaker) == unselectedSpeaker)
         listener.stop()
         precondition(speaker.toolTip == "Resume listening")
         listener.start()

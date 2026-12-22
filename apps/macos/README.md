@@ -75,10 +75,12 @@ marker if it is deleted while the app runs. Pausing playback, losing the connect
 or minimizing the window leaves the marker in place. The command-line pairing
 flow does not create it.
 
-When the app is in the background, a 22 × 36 point waveform tab slides in at
+When the app is in the background, a 28 × 36 point waveform tab slides in at
 the right edge of the primary display. Hover over the waveform to reveal the speaker and laptop buttons. Click the speaker to pause or resume listening without switching
-apps. While paused, the waveform is orange with a white diagonal slash.
-The laptop below the speaker turns blue when **Mac only** is on. The same switch
+apps. The crossed-out speaker stays the same and turns blue when listening is paused.
+The paused waveform is orange with a white diagonal slash.
+When **Mac only** is on, a blue laptop frame surrounds the waveform even while
+paused, and the laptop button below the speaker turns blue. The same switch
 appears next to Kokoro in the main window. The preference persists across launches.
 Click the waveform itself to bring the listener forward, including when
 minimized or hidden. The tab slides away when the app is active.

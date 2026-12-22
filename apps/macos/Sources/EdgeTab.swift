@@ -31,7 +31,7 @@ import QuartzCore
         self.listener = listener
         self.defaults = defaults
         minimized = defaults.bool(forKey: Self.minimizedKey)
-        let frame = NSRect(x: 0, y: 0, width: 22, height: 36)
+        let frame = NSRect(x: 0, y: 0, width: 28, height: 36)
         listenerWindow = window
         button = WaveformButton(frame: frame)
         body = NSView(frame: frame)
@@ -115,6 +115,7 @@ import QuartzCore
             controls.addSubview(control)
         }
         speaker.action = #selector(toggleListening)
+        speaker.image = NSImage(systemSymbolName: "speaker.slash.fill", accessibilityDescription: "Mute")
         laptop.action = #selector(toggleMacOnly)
         laptop.image = NSImage(systemSymbolName: "laptopcomputer", accessibilityDescription: "Mac only")
 
@@ -127,8 +128,7 @@ import QuartzCore
                 guard let self else { return }
                 let label = listening ? "Pause listening" : "Resume listening"
                 let paused = !listening && credentials != nil
-                self.speaker.image = NSImage(systemSymbolName: listening ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                                             accessibilityDescription: label)
+                self.speaker.selected = paused
                 self.speaker.toolTip = label
                 self.speaker.setAccessibilityLabel(label)
                 self.speaker.isEnabled = credentials != nil
@@ -138,7 +138,8 @@ import QuartzCore
                 self.laptop.toolTip = action
                 self.laptop.setAccessibilityLabel(action)
                 self.button.paused = paused
-                self.strip.color = paused ? .systemOrange : macOnly && credentials != nil ? TabButton.blue : TabButton.mint
+                self.button.macOnly = macOnly && credentials != nil
+                self.strip.color = paused ? .systemOrange : self.button.macOnly ? TabButton.blue : TabButton.mint
             }
         showStripIfMinimized()
     }
@@ -527,12 +528,42 @@ private final class StripButton: HoverButton {
 }
 
 private final class WaveformButton: HoverButton {
+    var macOnly = false {
+        didSet { needsDisplay = true }
+    }
     var paused = false {
         didSet { needsDisplay = true }
     }
 
+    private func drawLaptop(around center: NSPoint) {
+        Self.blue.setStroke()
+        let screen = NSRect(x: center.x - 8.4, y: center.y - 7.25, width: 16.8, height: 14.5)
+        let frame = NSBezierPath(roundedRect: screen, xRadius: 2, yRadius: 2)
+        frame.lineWidth = 1.5
+        frame.stroke()
+
+        let base = NSBezierPath()
+        base.lineWidth = 1.9
+        base.lineCapStyle = .round
+        base.move(to: NSPoint(x: center.x - 9.8, y: screen.maxY))
+        base.line(to: NSPoint(x: center.x + 9.8, y: screen.maxY))
+        base.stroke()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         drawTab(hoverAmount: hoverAmount)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        if macOnly {
+            let center = NSPoint(x: bounds.midX, y: bounds.midY - 0.35)
+            drawLaptop(around: center)
+            // Keep the waveform and slash inside the screen as the bars grow on hover.
+            let transform = NSAffineTransform()
+            transform.translateX(by: center.x, yBy: center.y)
+            transform.scale(by: 0.72 - 0.07 * hoverAmount)
+            transform.translateX(by: -bounds.midX, yBy: -bounds.midY)
+            transform.concat()
+        }
         let wave = NSBezierPath()
         wave.lineWidth = 1.5
         wave.lineCapStyle = .round
