@@ -11,38 +11,39 @@ private func ink(_ index: Int?, _ scheme: ColorScheme) -> Color {
                  blue: Double(value & 255) / 255)
 }
 
-private struct Selection: Identifiable {
-    let record: HistoryMessage
-    let colorIndex: Int?
-    var id: String { record.id }
-}
-
 struct HistoryView: View {
     @ObservedObject var listener: Listener
+    @State private var mode: HistoryMode = .project
     @State private var query = ""
     @State private var folded = [Date: Set<HistoryDay.Group.Key>]()
-    @State private var selected: Selection?
+    @State private var selected: HistoryMessage?
     @FocusState private var searching: Bool
     @Environment(\.calendar) private var calendar
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let days = HistoryDay.timeline(listener.messages, query: query, calendar: calendar)
+        let days = HistoryDay.timeline(listener.messages, query: query, mode: mode, calendar: calendar)
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search messages or threads", text: $query)
-                    .textFieldStyle(.plain)
-                    .focused($searching)
-                    .onExitCommand { query = ""; searching = false }
-                if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).accessibilityLabel("Clear search")
+            HStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search messages", text: $query)
+                        .textFieldStyle(.plain)
+                        .focused($searching)
+                        .onExitCommand { query = ""; searching = false }
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel("Clear search")
+                    }
                 }
+                .padding(.horizontal, 10).frame(height: 32)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(searching ? Color.accentColor : .clear))
+                Picker("History view", selection: $mode) {
+                    ForEach(HistoryMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden().pickerStyle(.segmented).fixedSize()
             }
-            .padding(.horizontal, 10).frame(height: 32)
-            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(searching ? Color.accentColor : .clear))
             .padding(.horizontal, 20).padding(.bottom, 14)
             .background(Button("Find") { searching = true }.keyboardShortcut("f").hidden())
             Divider()
@@ -52,7 +53,7 @@ struct HistoryView: View {
                         .font(.system(size: 30)).foregroundStyle(.secondary)
                     Text(query.isEmpty ? "No messages yet" : "No matching messages")
                         .font(.headline)
-                    Text(query.isEmpty ? "Messages received on this Mac will appear here." : "Try a different word or thread title.")
+                    Text(query.isEmpty ? "Messages received on this Mac will appear here." : "Try a different word, thread or project.")
                         .foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -61,7 +62,7 @@ struct HistoryView: View {
                         ForEach(days) { day in
                             Section {
                                 ForEach(day.groups) { group in
-                                    ThreadRows(group: group, folded: $folded[day.id],
+                                    GroupRows(group: group, mode: mode, folded: $folded[day.id],
                                                filtering: !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                                                activeID: listener.active?.id, replayID: listener.replayID,
                                                toggleReplay: listener.toggleReplay) { selected = $0 }
@@ -86,34 +87,41 @@ struct HistoryView: View {
                     }
                 }
                 .background(Color(nsColor: .textBackgroundColor))
-                .id(query)
+                .id(query).id(mode)
             }
         }
         .sheet(item: $selected, onDismiss: listener.stopReplay) { selection in
-            MessageDetail(listener: listener, record: selection.record, colorIndex: selection.colorIndex)
+            MessageDetail(listener: listener, record: selection)
         }
     }
 }
 
-private struct ThreadRows: View {
+private struct GroupRows: View {
     let group: HistoryDay.Group
+    let mode: HistoryMode
     @Binding var folded: Set<HistoryDay.Group.Key>?
     let filtering: Bool
     let activeID: String?
     let replayID: String?
     let toggleReplay: (HistoryMessage) -> Void
-    let select: (Selection) -> Void
+    let select: (HistoryMessage) -> Void
     @Environment(\.colorScheme) private var scheme
 
-    private var color: Color { ink(group.colorIndex, scheme) }
     private var collapsed: Bool { !filtering && folded?.contains(group.id) == true }
 
     var body: some View {
-        if let latest = group.messages.first, latest.threadId != nil {
+        if let latest = group.messages.first, mode == .project || (mode == .thread && latest.threadId != nil) {
+            let project = mode == .project
             Button { folded = (folded ?? []).symmetricDifference([group.id]) } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "arrow.triangle.branch").frame(width: 14)
-                    Text(latest.threadTitle ?? "Message").fontWeight(.semibold).lineLimit(1)
+                    Image(systemName: project ? "folder" : "arrow.triangle.branch").frame(width: 14)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(project ? latest.projectName ?? "No project" : latest.threadTitle ?? "Message")
+                            .fontWeight(.semibold).lineLimit(1)
+                        if !project, let name = latest.projectName {
+                            Text(name).font(.system(size: 11)).foregroundStyle(Color.secondary).lineLimit(1)
+                        }
+                    }
                     Text("\(group.messages.count)").monospacedDigit().opacity(0.85)
                     Spacer()
                     if !filtering {
@@ -121,7 +129,7 @@ private struct ThreadRows: View {
                             .font(.caption.bold()).foregroundStyle(.secondary)
                     }
                 }
-                .foregroundStyle(color)
+                .foregroundStyle(project ? Color.primary : ink(latest.colorIndex, scheme))
                 .padding(.horizontal, 20).padding(.top, 13).padding(.bottom, 4)
                 .contentShape(Rectangle())
             }
@@ -131,19 +139,21 @@ private struct ThreadRows: View {
         }
         if !collapsed {
             ForEach(group.messages) { message in
-                MessageRow(message: message, color: color, first: message.id == group.messages.first?.id,
-                           last: message.id == group.messages.last?.id, activeID: activeID,
+                MessageRow(message: message, mode: mode, color: ink(message.colorIndex, scheme),
+                           first: mode != .thread || message.id == group.messages.first?.id,
+                           last: mode != .thread || message.id == group.messages.last?.id, activeID: activeID,
                            replaying: replayID == message.id, toggleReplay: { toggleReplay(message) }) {
-                    select(Selection(record: message, colorIndex: group.colorIndex))
+                    select(message)
                 }
             }
         }
-        Divider().padding(.horizontal, 20)
+        if mode != .arrival { Divider().padding(.horizontal, 20) }
     }
 }
 
 private struct MessageRow: View {
     let message: HistoryMessage
+    let mode: HistoryMode
     let color: Color
     let first: Bool
     let last: Bool
@@ -161,8 +171,16 @@ private struct MessageRow: View {
                     Text(message.receivedAt, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
                         .font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                         .frame(width: 41, alignment: .trailing).lineLimit(1)
-                    Text(message.displayText).font(.system(size: 14)).lineSpacing(2).lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 3) {
+                        if mode != .thread, let title = message.threadTitle {
+                            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(color).lineLimit(1)
+                        }
+                        if mode == .arrival, let name = message.projectName {
+                            Text(name).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Text(message.displayText).font(.system(size: 14)).lineSpacing(2).lineLimit(2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.leading, 42).padding(.vertical, 9)
                 .contentShape(Rectangle())
@@ -206,7 +224,6 @@ private struct MessageRow: View {
 struct MessageDetail: View {
     @ObservedObject var listener: Listener
     let record: HistoryMessage
-    let colorIndex: Int?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
 
@@ -218,7 +235,10 @@ struct MessageDetail: View {
                 Text(record.threadTitle ?? "Message")
                     .font(.system(size: 18, weight: .semibold, design: .rounded)).lineLimit(3)
             }
-            .foregroundStyle(ink(colorIndex, scheme))
+            .foregroundStyle(ink(record.colorIndex, scheme))
+            if let name = record.projectName {
+                Text(name).font(.system(size: 13)).foregroundStyle(.secondary)
+            }
             Text(record.receivedAt.formatted(date: .complete, time: .standard)).foregroundStyle(.secondary)
             Divider()
             ScrollView {
@@ -239,7 +259,7 @@ struct MessageDetail: View {
                     Label(playing ? "Stop replay" : "Replay", systemImage: playing ? "stop.fill" : "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(ink(colorIndex, .light))
+                .tint(ink(record.colorIndex, .light))
                 .disabled(listener.active != nil)
                 if !listener.activity.isEmpty { Text(listener.activity).font(.caption).foregroundStyle(.secondary) }
                 Spacer()

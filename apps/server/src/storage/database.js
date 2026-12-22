@@ -34,6 +34,11 @@ export function openDatabase(path) {
       thread_id TEXT NOT NULL,
       thread_title TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS message_projects (
+      message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+      project_id TEXT,
+      project_name TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS deliveries (
       message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
       device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,

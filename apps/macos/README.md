@@ -111,9 +111,12 @@ Reduce Motion disables the slide.
 - The sliders button opens connection settings. **Cancel** or the close button
   returns to notifications without changing the pairing.
 - The title-bar close button, Dock Quit, or Command-Q stops playback and quits.
-- Resize the window or use Command-F to find a message, thread title or thread ID.
-  Each local calendar day shows the most recently active thread first. Click a
-  thread title to collapse its messages. Search includes collapsed messages.
+- History starts in **Project** on each launch. Use the picker beside search to switch
+  to **Thread** or **Arrival**. Project and thread groups show the most recently
+  active group first within each day. Arrival shows each message in receipt order,
+  newest first. Click a group title to collapse its messages.
+- Use Command-F to find a message, thread title, thread ID or project name.
+  Search includes collapsed messages.
 - Click the play button on the right of a message to replay it, or click the
   message text to open details. During replay, the play button changes to Stop.
   Replay works while paused or offline and leaves delivery receipts and history

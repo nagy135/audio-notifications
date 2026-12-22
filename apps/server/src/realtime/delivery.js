@@ -50,9 +50,10 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
     const message = db
       .prepare(
         `
-      SELECT m.*,d.silent,t.thread_id,t.thread_title FROM messages m
+      SELECT m.*,d.silent,t.thread_id,t.thread_title,p.project_id,p.project_name FROM messages m
       JOIN deliveries d ON d.message_id=m.id
       LEFT JOIN message_threads t ON t.message_id=m.id
+      LEFT JOIN message_projects p ON p.message_id=m.id
       WHERE d.device_id=? AND d.status='queued' AND (d.silent=0 OR ?)
       ORDER BY m.created_at,m.rowid LIMIT 1
     `,
@@ -72,6 +73,8 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
         silent: ws.silent,
         threadId: message.thread_id ?? undefined,
         threadTitle: message.thread_title ?? undefined,
+        projectId: message.project_id ?? undefined,
+        projectName: message.project_name ?? undefined,
         expiresAt: message.expires_at,
       }),
     );

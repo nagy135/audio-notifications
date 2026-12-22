@@ -2,6 +2,7 @@ import { requireNativeModule } from 'expo';
 export type HistoryMessage = {
   seq: number; id: string; receivedAt: number; text: string;
   threadId: string | null; threadTitle: string | null;
+  projectId: string | null; projectName: string | null;
 };
 export type ListenerStatus = {
   historyRevision: number;

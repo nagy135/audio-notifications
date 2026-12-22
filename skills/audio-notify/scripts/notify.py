@@ -20,6 +20,8 @@ def main():
     send.add_argument('--device')
     send.add_argument('--thread-id', help='Stable conversation ID (defaults to T3CODE_THREAD_ID or CODEX_THREAD_ID with a title)')
     send.add_argument('--thread-title', help='Short title shared by messages in this conversation')
+    send.add_argument('--project-name', help='Display name in notification history')
+    send.add_argument('--project-id', help='Stable project ID, requires --project-name')
     send.add_argument('--ttl', type=int, default=300)
     send.add_argument('--wait', type=int, default=0)
     send.add_argument('--key', default=None)
@@ -56,6 +58,12 @@ def main():
         payload = {'text': args.text, 'ttlSeconds': args.ttl}
         if args.thread_id:
             payload.update(threadId=args.thread_id, threadTitle=args.thread_title.strip())
+        if args.project_id and not args.project_name:
+            parser.error('--project-id requires --project-name')
+        if args.project_name:
+            payload['projectName'] = args.project_name.strip()
+            if args.project_id:
+                payload['projectId'] = args.project_id
         if args.device: payload['deviceId'] = args.device
         result = api('/v1/messages', payload, key)
         deadline = time.monotonic() + max(0, args.wait)

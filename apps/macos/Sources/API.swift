@@ -75,6 +75,8 @@ struct IncomingMessage: Decodable {
     let expiresAt: Double
     let threadId: String?
     let threadTitle: String?
+    var projectId: String? = nil
+    var projectName: String? = nil
     var silent: Bool? = nil
     var expired: Bool { expiresAt <= Date().timeIntervalSince1970 * 1000 }
 }

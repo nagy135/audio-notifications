@@ -4,7 +4,7 @@ import { httpError } from '../lib/errors.js';
 import { transaction } from '../storage/database.js';
 
 function validateMessage(
-  { text, deviceId, ttlSeconds, threadId, threadTitle },
+  { text, deviceId, ttlSeconds, threadId, threadTitle, projectId, projectName },
   key,
 ) {
   if (typeof text !== 'string' || !text.trim() || text.length > 2000) {
@@ -15,6 +15,26 @@ function validateMessage(
   }
   if (deviceId !== undefined && typeof deviceId !== 'string') {
     throw httpError(400, 'deviceId must be a string');
+  }
+  if (
+    projectId !== undefined &&
+    (typeof projectId !== 'string' ||
+      !/^[a-zA-Z0-9._:-]{1,128}$/.test(projectId))
+  ) {
+    throw httpError(400, 'Expected a projectId of 1–128 identifier characters');
+  }
+  if (projectName !== undefined || projectId !== undefined) {
+    if (
+      typeof projectName !== 'string' ||
+      !projectName.trim() ||
+      projectName.length > 160 ||
+      /[\x00-\x1f\x7f]/.test(projectName)
+    ) {
+      throw httpError(
+        400,
+        'Expected a single-line projectName of 1–160 characters',
+      );
+    }
   }
   if (threadId !== undefined || threadTitle !== undefined) {
     if (
@@ -51,8 +71,10 @@ export function createMessageService({ db, now, delivery }) {
     delivery.expire();
     const message = db
       .prepare(
-        `SELECT id,text,created_at,expires_at,thread_id AS threadId,thread_title AS threadTitle
-                FROM messages LEFT JOIN message_threads ON message_id=id WHERE id=?`,
+        `SELECT id,text,created_at,expires_at,thread_id AS threadId,thread_title AS threadTitle,
+                project_id AS projectId,project_name AS projectName
+                FROM messages LEFT JOIN message_threads t ON t.message_id=id
+                LEFT JOIN message_projects p ON p.message_id=id WHERE id=?`,
       )
       .get(id);
     if (!message) throw httpError(404, 'Message not found');
@@ -66,13 +88,34 @@ export function createMessageService({ db, now, delivery }) {
   }
 
   function send(
-    { text, deviceId, ttlSeconds = 300, threadId, threadTitle },
+    {
+      text,
+      deviceId,
+      ttlSeconds = 300,
+      threadId,
+      threadTitle,
+      projectId,
+      projectName,
+    },
     key,
   ) {
-    validateMessage({ text, deviceId, ttlSeconds, threadId, threadTitle }, key);
+    validateMessage(
+      {
+        text,
+        deviceId,
+        ttlSeconds,
+        threadId,
+        threadTitle,
+        projectId,
+        projectName,
+      },
+      key,
+    );
     // Keep retries of existing unthreaded messages compatible with stored hashes.
     const payload = [text.trim(), deviceId ?? null, ttlSeconds];
     if (threadId) payload.push(threadId, threadTitle.trim());
+    if (projectName)
+      payload.push({ projectId, projectName: projectName.trim() });
     const fingerprint = hash(JSON.stringify(payload));
     const existing =
       key &&
@@ -123,6 +166,13 @@ export function createMessageService({ db, now, delivery }) {
           id,
           threadId,
           threadTitle.trim(),
+        );
+      }
+      if (projectName) {
+        db.prepare('INSERT INTO message_projects VALUES(?,?,?)').run(
+          id,
+          projectId ?? null,
+          projectName.trim(),
         );
       }
       for (const recipient of recipients) {

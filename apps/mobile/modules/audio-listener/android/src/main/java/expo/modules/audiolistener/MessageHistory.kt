@@ -17,11 +17,11 @@ object MessageHistory {
 
   @Synchronized private fun database(context: Context): SQLiteOpenHelper {
     val app = context.applicationContext
-    return helper ?: object : SQLiteOpenHelper(app, "messages.db", null, 1) {
+    return helper ?: object : SQLiteOpenHelper(app, "messages.db", null, 2) {
       override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE history (
           seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, received_at INTEGER NOT NULL,
-          body TEXT NOT NULL, thread_id TEXT, thread_title TEXT
+          body TEXT NOT NULL, thread_id TEXT, thread_title TEXT, project_id TEXT, project_name TEXT
         )""")
         // Earlier versions kept only the last spoken text, including local voice tests.
         val prefs = Store.prefs(app)
@@ -31,7 +31,12 @@ object MessageHistory {
           db.execSQL("INSERT INTO history(id,received_at,body) VALUES('legacy',?,?)", arrayOf<Any>(at, text))
         }
       }
-      override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+      override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+          db.execSQL("ALTER TABLE history ADD COLUMN project_id TEXT")
+          db.execSQL("ALTER TABLE history ADD COLUMN project_name TEXT")
+        }
+      }
     }.also { helper = it }
   }
 
@@ -42,6 +47,8 @@ object MessageHistory {
       put("body", message.getString("text"))
       if (!message.isNull("threadId")) put("thread_id", message.getString("threadId"))
       if (!message.isNull("threadTitle")) put("thread_title", message.getString("threadTitle"))
+      if (!message.isNull("projectId")) put("project_id", message.getString("projectId"))
+      if (!message.isNull("projectName")) put("project_name", message.getString("projectName"))
     }
     val store = database(context)
     writer.execute {
@@ -58,13 +65,14 @@ object MessageHistory {
 
   fun since(context: Context, after: Long): List<Map<String, Any?>> {
     val db = database(context).readableDatabase
-    return db.rawQuery("""SELECT seq,id,received_at,body,thread_id,thread_title FROM history
+    return db.rawQuery("""SELECT seq,id,received_at,body,thread_id,thread_title,project_id,project_name FROM history
       WHERE seq > ? ORDER BY seq DESC""", arrayOf(after.toString())).use { rows ->
       buildList {
         while (rows.moveToNext()) add(mapOf(
           "seq" to rows.getLong(0).toDouble(), "id" to rows.getString(1),
           "receivedAt" to rows.getLong(2).toDouble(), "text" to rows.getString(3),
-          "threadId" to rows.getString(4), "threadTitle" to rows.getString(5)
+          "threadId" to rows.getString(4), "threadTitle" to rows.getString(5),
+          "projectId" to rows.getString(6), "projectName" to rows.getString(7)
         ))
       }
     }

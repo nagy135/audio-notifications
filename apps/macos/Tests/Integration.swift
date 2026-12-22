@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 @MainActor private final class FakeSpeech: SpeechOutput {
     var spoken: [String] = []
@@ -53,14 +54,45 @@ import Foundation
         let rows = [entry("4", "first", 0), entry("3", "second", 0), entry("2", "first", 0),
                     entry("1", nil, 0), entry("0", nil, 0), entry("y", "first", 1), entry("old", "first", 14)]
         func timeline(_ query: String) -> [HistoryDay] {
-            HistoryDay.timeline(rows, query: query, calendar: calendar)
+            HistoryDay.timeline(rows, query: query, mode: .thread, calendar: calendar)
         }
         let days = timeline("")
         assert(days.map { $0.age(on: today, calendar: calendar) } == ["Today", "Yesterday", "2 weeks ago"])
         assert(days[0].groups.map { $0.messages.map(\.id) } == [["4", "2"], ["3"], ["1"], ["0"]])
-        assert(days[0].groups[0].colorIndex == days[2].groups[0].colorIndex)
+        assert(days[0].groups[0].messages[0].colorIndex == days[2].groups[0].messages[0].colorIndex)
         assert(timeline(" SECOND ")[0].groups[0].messages[0].id == "3")
         assert(timeline("build")[0].groups.count == 2 && timeline("body old").count == 1)
+        var tagged = rows
+        tagged[0].projectId = "p1"
+        tagged[0].projectName = "Audio"
+        tagged[1].projectName = "Other"
+        tagged[3].projectName = "Audio"
+        tagged[3].projectId = "p1"
+        let grouped = HistoryDay.timeline(tagged, query: "", mode: .project, calendar: calendar)
+        assert(grouped[0].groups.map { $0.messages.map(\.id) } == [["4", "2", "1"], ["3"], ["0"]])
+        assert(grouped[0].groups[0].messages[1].projectName == "Audio")
+        let arrival = HistoryDay.timeline(tagged, query: "", mode: .arrival, calendar: calendar)
+        assert(arrival[0].groups.flatMap { $0.messages.map(\.id) } == ["4", "3", "2", "1", "0"])
+        assert(HistoryDay.timeline(tagged, query: "audio", mode: .thread, calendar: calendar).count == 3)
+        let legacy = root.appendingPathComponent("legacy")
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        var handle: OpaquePointer?
+        let opened = sqlite3_open(legacy.appendingPathComponent("messages.sqlite").path, &handle)
+        assert(opened == SQLITE_OK)
+        let written = sqlite3_exec(handle, """
+            CREATE TABLE messages (seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, received_at REAL NOT NULL,
+                                   body TEXT NOT NULL, thread_id TEXT, thread_title TEXT);
+            INSERT INTO messages VALUES(1, 'old', 0, 'Saved', 'first', 'Build');
+            """, nil, nil, nil)
+        sqlite3_close(handle)
+        assert(written == SQLITE_OK)
+        let migrated = try HistoryStore(directory: legacy)
+        _ = try migrated.insert(tagged[0])
+        let savedRows = try HistoryStore(directory: legacy).all()
+        assert(savedRows.map(\.id) == ["4", "old"] && savedRows[1].text == "Saved")
+        assert(savedRows[0].projectId == "p1" && savedRows[0].projectName == "Audio" && savedRows[1].projectName == nil)
+        print("PASS: history migration, project search, project grouping and arrival order")
+
         let store = try HistoryStore(directory: root)
         for index in 0..<205 { _ = try store.insert(entry(String(index), nil, 0)) }
         let duplicate = try store.insert(entry("1", "second", 1))
@@ -142,7 +174,8 @@ import Foundation
 
         _ = try await post("/test/mode", ["mode": "valid"])
         let kokoro = try await post("/v1/messages", ["text": "Kokoro speech", "deviceId": credentials.deviceId,
-                                                    "threadId": "thread-1", "threadTitle": "Mac build"])["id"] as! String
+                                                    "threadId": "thread-1", "threadTitle": "Mac build",
+                                                    "projectId": "p1", "projectName": "Audio"])["id"] as! String
         try await wait("Kokoro receipt") { try await status(kokoro) == "spoken" }
         assert(speech.audioCount == 1 && speech.spoken.count == 1)
         speech.failAudio = true
@@ -206,6 +239,7 @@ import Foundation
         let originalIDs = listener.messages.map(\.id)
         assert(originalIDs == [failed, expired, paused, interrupted, invalid, decodeFailure, kokoro, fallback])
         let recorded = listener.messages.first { $0.id == kokoro }!
+        assert(recorded.projectId == "p1" && recorded.projectName == "Audio")
         assert(recorded.threadTitle == "Mac build" && recorded.threadId == "thread-1")
         assert(listener.historyError.isEmpty && !listener.mute.enabled)
         speechAfterRelaunch.failSpeech = false

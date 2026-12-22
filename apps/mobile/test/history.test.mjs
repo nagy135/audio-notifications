@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dateLabel, dayOf, displayText, timeline } from '../history.ts';
+import { dateLabel, dayOf, displayText, timeline as grouped } from '../history.ts';
 
+const timeline = (...args) => grouped(...args, 'Thread');
 const today = new Date(2026, 11, 15, 14).getTime();
 const earlier = new Date(2026, 11, 1, 14).getTime();
 function message(seq, threadId, receivedAt = today, text = 'Test') {
@@ -27,9 +28,9 @@ test('interleaved threads with identical titles reorder as groups, with stable c
   assert.deepEqual(ids(old), [1]);
   const [updated] = timeline([message(5, 'second'), ...sample], '', new Set());
   assert.deepEqual(ids(updated), [5, 3, 4, 2]);
-  assert.equal(updated.data[0].thread.color, day.data[3].thread.color);
-  assert.equal(day.data[0].thread.color, old.data[0].thread.color);
-  assert.notEqual(day.data[0].thread.color, updated.data[0].thread.color);
+  assert.equal(updated.data[0].color, day.data[3].color);
+  assert.equal(day.data[0].color, old.data[0].color);
+  assert.notEqual(day.data[0].color, updated.data[0].color);
   assert.deepEqual(
     day.data.slice(1, 3).map((r) => [r.first, r.last]),
     [
@@ -63,4 +64,27 @@ test('local dates show age across midnight, daylight saving changes and years', 
   const end = new Date(2026, 9, 25, 0, 1).getTime();
   assert.equal(dateLabel(end, dayOf(new Date(2026, 9, 26, 23).getTime())).age, 'Yesterday');
   assert.match(dateLabel(today, dayOf(new Date(2027, 0, 1).getTime())).exact, /2026/);
+});
+
+test('project, thread and arrival preserve context, color and receipt order', () => {
+  const rows = [
+    { ...message(5, 'a'), projectId: 'p', projectName: 'Audio' },
+    { ...message(4, 'b'), projectId: 'q', projectName: 'Other' },
+    { ...message(3, 'c'), projectId: 'p', projectName: 'Audio' },
+    message(2, 'a'), message(1, null),
+  ];
+  const [project] = grouped(rows, '', new Set(), 'Project');
+  assert.deepEqual(ids(project), [5, 3, 2, 4, 1]);
+  assert.deepEqual(project.data.filter(r => r.kind === 'heading').map(r => r.title), ['Audio', 'Other', 'No project']);
+  const folded = new Set([project.data[0].key]);
+  assert.deepEqual(ids(grouped(rows, '', folded, 'Project')[0]), [4, 1]);
+  assert.deepEqual(ids(grouped(rows, 'AUDIO', folded, 'Project')[0]), [5, 3, 2]);
+  const [thread] = grouped(rows, '', folded, 'Thread');
+  assert.equal(thread.data[0].subtitle, 'Audio');
+  assert.deepEqual(ids(thread), [5, 2, 4, 3, 1]);
+  const [arrival] = grouped(rows, '', folded, 'Arrival');
+  assert.deepEqual(ids(arrival), [5, 4, 3, 2, 1]);
+  assert.ok(arrival.data.every(r => r.kind === 'message' && r.first && r.last));
+  assert.equal(arrival.data[3].message.projectName, 'Audio');
+  assert.equal(arrival.data[0].thread.color, project.data[1].thread.color);
 });

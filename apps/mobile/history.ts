@@ -32,30 +32,34 @@ export function dateLabel(at: number, today: number) {
   return { exact, age: `${days} days ago` };
 }
 
-export type Thread = {
-  key: string;
-  title: string;
-  color: string;
-  messages: HistoryMessage[];
-};
+export type Mode = 'Project' | 'Thread' | 'Arrival';
+type Thread = { title: string; color: string };
+type Entry = { message: HistoryMessage; thread: Thread };
 export type TimelineRow =
-  | { kind: 'heading'; key: string; thread: Thread }
-  | { kind: 'message'; key: string; thread: Thread; message: HistoryMessage; first: boolean; last: boolean };
+  | { kind: 'heading'; key: string; title: string; subtitle?: string; color: string; count: number; at: number }
+  | (Entry & { kind: 'message'; key: string; first: boolean; last: boolean });
 export type Day = { key: string; at: number; data: TimelineRow[] };
 
-export function timeline(messages: HistoryMessage[], query: string, collapsed: ReadonlySet<string>): Day[] {
-  const days = new Map<number, Map<string, Thread>>();
+export function timeline(messages: HistoryMessage[], query: string, collapsed: ReadonlySet<string>, mode: Mode) {
+  const days = new Map<number, Map<string, Entry[]>>();
   const palette = new Map<string, string>();
-  // Assign colours in arrival order so moving a thread never changes its colour.
+  const projects = new Map<string, HistoryMessage>();
+  // Keep colors stable. A later delivery can identify older messages from the same thread.
   for (let i = messages.length - 1; i >= 0; i--) {
-    const id = messages[i].threadId;
-    if (id && !palette.has(id)) palette.set(id, colors[palette.size % colors.length]);
+    const m = messages[i];
+    if (!m.threadId) continue;
+    if (!palette.has(m.threadId)) palette.set(m.threadId, colors[palette.size % colors.length]);
+    if (m.projectName) projects.set(m.threadId, m);
   }
   const filter = query.trim().toLocaleLowerCase();
   // Native storage returns newest first. The first occurrence determines group order.
-  for (const message of messages) {
-    const { receivedAt, threadId, threadTitle, text } = message;
-    if (filter && ![threadTitle, text, threadId].some((value) => value?.toLocaleLowerCase().includes(filter)))
+  for (const original of messages) {
+    const known = original.threadId && projects.get(original.threadId);
+    const message = !original.projectName && known
+      ? { ...original, projectId: known.projectId, projectName: known.projectName }
+      : original;
+    const { receivedAt, threadId, threadTitle, text, projectId, projectName } = message;
+    if (filter && ![threadTitle, text, threadId, projectName].some((v) => v?.toLocaleLowerCase().includes(filter)))
       continue;
     const day = dayOf(receivedAt);
     let groups = days.get(day);
@@ -63,37 +67,34 @@ export function timeline(messages: HistoryMessage[], query: string, collapsed: R
       groups = new Map();
       days.set(day, groups);
     }
-    const key = threadId ? `${day}:thread:${threadId}` : `${day}:single:${message.id}`;
-    let thread = groups.get(key);
-    if (!thread) {
-      thread = {
-        key,
-        title: threadTitle || 'Message',
-        color: threadId ? palette.get(threadId)! : '#b5c3d2',
-        messages: [],
-      };
-      groups.set(key, thread);
-    }
-    thread.messages.push(message);
+    const key = mode === 'Project'
+      ? day + ':project:' + (projectId ? 'id:' + projectId : projectName ? 'name:' + projectName : 'unknown')
+      : mode === 'Thread' && threadId ? day + ':thread:' + threadId : day + ':single:' + message.id;
+    const thread = { title: threadTitle || 'Message', color: palette.get(threadId ?? '') ?? '#b5c3d2' };
+    const entries = groups.get(key);
+    if (entries) entries.push({ message, thread });
+    else groups.set(key, [{ message, thread }]);
   }
   return Array.from(days, ([day, groups]) => {
     const data: TimelineRow[] = [];
-    for (const thread of groups.values()) {
-      if (thread.messages[0].threadId) {
-        data.push({ kind: 'heading', key: thread.key, thread });
-        if (!filter && collapsed.has(thread.key)) continue;
-      }
-      thread.messages.forEach((message, index) => {
+    for (const [key, entries] of groups) {
+      const { thread, message } = entries[0];
+      const project = mode === 'Project';
+      if (project || (mode === 'Thread' && message.threadId)) {
         data.push({
-          kind: 'message',
-          key: message.id,
-          message,
-          thread,
-          first: index === 0,
-          last: index === thread.messages.length - 1,
+          kind: 'heading', key, count: entries.length, at: message.receivedAt,
+          title: project ? message.projectName ?? 'No project' : thread.title,
+          subtitle: project ? undefined : message.projectName ?? undefined,
+          color: project ? '#f2f4f8' : thread.color,
         });
-      });
+        if (!filter && collapsed.has(key)) continue;
+      }
+      entries.forEach((entry, index) => data.push({
+        ...entry, kind: 'message', key: entry.message.id, first: project || index === 0,
+        last: project || index === entries.length - 1,
+      }));
     }
-    return { key: String(day), at: data[0].thread.messages[0].receivedAt, data };
+    const first = data[0];
+    return { key: String(day), at: first.kind === 'heading' ? first.at : first.message.receivedAt, data };
   });
 }

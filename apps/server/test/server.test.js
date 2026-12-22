@@ -800,7 +800,12 @@ test('Kokoro does not return audio if a message expires during generation', asyn
 test('thread details travel with each delivery, survive retries and stay out of speech', async (t) => {
   const { api, pair, listen, app } = await setup(t);
   const device = await pair();
-  const thread = { threadId: 'job:a.1-2', threadTitle: 'Žilina build' };
+  const thread = {
+    threadId: 'job:a.1-2',
+    threadTitle: 'Žilina build',
+    projectId: 'p:1',
+    projectName: 'Audio',
+  };
   const payload = { text: 'Ready.', ...thread };
   const headers = { 'Idempotency-Key': 'threaded' };
   const first = await api('/v1/messages', payload, headers);
@@ -810,7 +815,12 @@ test('thread details travel with each delivery, survive retries and stay out of 
     (await api('/v1/messages', payload, headers)).body.id,
     first.body.id,
   );
-  for (const changes of [{ threadId: 'b' }, { threadTitle: 'another' }]) {
+  for (const changes of [
+    { threadId: 'b' },
+    { threadTitle: 'another' },
+    { projectId: 'p:2' },
+    { projectName: 'Other' },
+  ]) {
     assert.equal(
       (await api('/v1/messages', { ...payload, ...changes }, headers)).status,
       409,
@@ -824,6 +834,11 @@ test('thread details travel with each delivery, survive retries and stay out of 
     { threadTitle: '\n' },
     { threadTitle: 'x'.repeat(81) },
     { threadId: 'x'.repeat(129) },
+    { projectId: 'bad id' },
+    { projectName: undefined },
+    { projectName: ' ' },
+    { projectName: 'test\n' },
+    { projectName: 'x'.repeat(161) },
   ]) {
     assert.equal(
       (await api('/v1/messages', { ...payload, ...changes })).status,
@@ -836,11 +851,17 @@ test('thread details travel with each delivery, survive retries and stay out of 
   const client = listen(device);
   await client.next();
   for (const item of [payload, b, c]) {
-    const { id, text, threadId, threadTitle } = await client.next();
-    assert.deepEqual({ text, threadId, threadTitle }, item);
+    const { id, text, threadId, threadTitle, projectId, projectName } =
+      await client.next();
+    assert.deepEqual(
+      { text, threadId, threadTitle, projectId, projectName },
+      item,
+    );
     const status = (await api('/v1/messages/' + id)).body;
     assert.equal(status.threadId, threadId);
     assert.equal(status.threadTitle, threadTitle);
+    assert.equal(status.projectName, projectName);
+    assert.equal(status.projectId, projectId);
     client.ws.send(JSON.stringify({ type: 'ack', id, status: 'spoken' }));
   }
   app.db.prepare('DELETE FROM messages WHERE id=?').run(first.body.id);

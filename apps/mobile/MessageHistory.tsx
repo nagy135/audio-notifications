@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Listener, { type HistoryMessage } from './modules/audio-listener/src/AudioListenerModule';
-import { dateLabel, displayText, timeOf, timeline, type Day, type TimelineRow } from './history';
+import { dateLabel, displayText, timeOf, timeline, type Day, type Mode, type TimelineRow } from './history';
 import Icon from './Icon';
 
 type Selection = Extract<TimelineRow, { kind: 'message' }>;
@@ -67,6 +67,7 @@ function Detail({ row, today, dismiss }: { row: Selection; today: number; dismis
               <Icon name="close" />
             </Pressable>
           </View>
+          {!!message.projectName && <Text style={s.project}>{message.projectName}</Text>}
           <Text style={s.meta}>{[exact, timeOf(message.receivedAt), age].filter(Boolean).join(' · ')}</Text>
           <ScrollView style={s.body}>
             <Text selectable style={s.full}>
@@ -106,9 +107,10 @@ function MessageHistory({ revision, today }: { revision: number; today: number }
   const [search, setSearch] = useState(false);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Selection | null>(null);
+  const [mode, setMode] = useState<Mode>('Project');
   const [collapsed, setCollapsed] = useState(new Set<string>());
   const list = useRef<SectionList<TimelineRow, Day>>(null);
-  const sections = useMemo(() => timeline(messages ?? [], query, collapsed), [messages, query, collapsed]);
+  const sections = useMemo(() => timeline(messages ?? [], query, collapsed, mode), [messages, query, collapsed, mode]);
 
   useEffect(() => {
     let current = true;
@@ -150,31 +152,31 @@ function MessageHistory({ revision, today }: { revision: number; today: number }
   }
 
   function renderItem({ item }: { item: TimelineRow }) {
-    const { thread } = item;
     if (item.kind === 'heading') {
-      const count = thread.messages.length;
-      const folded = !query.trim() && collapsed.has(thread.key);
+      const { count, key, color, title, subtitle } = item;
+      const folded = !query.trim() && collapsed.has(key);
       return (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded: !folded }}
           disabled={!!query.trim()}
-          onPress={() => toggle(thread.key)}
+          onPress={() => toggle(key)}
           style={s.heading}
         >
-          <Icon name="thread" color={thread.color} size={17} />
-          <Text numberOfLines={1} style={[s.name, { color: thread.color }]}>
-            {thread.title}
-          </Text>
+          <Icon name={mode === 'Project' ? 'folder' : 'thread'} color={color} size={17} />
+          <View style={s.label}>
+            <Text numberOfLines={1} style={[s.name, { color }]}>{title}</Text>
+            {!!subtitle && <Text numberOfLines={1} style={s.project}>{subtitle}</Text>}
+          </View>
           <Text style={s.count}>
-            {folded && timeOf(thread.messages[0].receivedAt) + ' · '}
+            {folded && timeOf(item.at) + ' · '}
             {count} {count === 1 ? 'message' : 'messages'}
           </Text>
           {!query.trim() && <Icon name={folded ? 'down' : 'up'} size={16} />}
         </Pressable>
       );
     }
-    const { message, first, last } = item;
+    const { thread, message, first, last } = item;
     const color = { backgroundColor: thread.color };
     return (
       <Pressable
@@ -189,9 +191,15 @@ function MessageHistory({ revision, today }: { revision: number; today: number }
           {!last && <View style={[s.line, color, { top: 24, bottom: 0 }]} />}
           <View style={[s.dot, color]} />
         </View>
-        <Text numberOfLines={2} style={s.preview}>
-          {displayText(message)}
-        </Text>
+        <View style={s.preview}>
+          {mode !== 'Thread' && !!message.threadTitle && (
+            <Text numberOfLines={1} style={[s.thread, { color: thread.color }]}>{thread.title}</Text>
+          )}
+          {mode === 'Arrival' && !!message.projectName && (
+            <Text numberOfLines={1} style={s.project}>{message.projectName}</Text>
+          )}
+          <Text numberOfLines={2} style={s.bodyText}>{displayText(message)}</Text>
+        </View>
       </Pressable>
     );
   }
@@ -224,12 +232,32 @@ function MessageHistory({ revision, today }: { revision: number; today: number }
           <Icon name={search ? 'close' : 'search'} size={22} />
         </Pressable>
       </View>
+      <View style={s.switcher}>
+        {(['Project', 'Thread', 'Arrival'] as const).map((option) => {
+          const active = option === mode;
+          const color = active ? '#b7f36b' : '#c6d0dc';
+          return (
+            <Pressable
+              key={option}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={option === 'Arrival' ? 'Arrival order, newest first' : 'Group by ' + option}
+              onPress={() => setMode(option)}
+              style={[s.option, active && s.active]}
+            >
+              <Icon name={option === 'Project' ? 'folder' : option === 'Thread' ? 'thread' : 'clock'} color={color} size={17} />
+              <Text style={[s.optionLabel, { color }]}>{option}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
       {failed && (
         <Pressable onPress={() => setRetry((n) => n + 1)}>
           <Text style={s.empty}>Could not load messages. Tap to retry.</Text>
         </Pressable>
       )}
       <SectionList<TimelineRow, Day>
+        key={mode}
         ref={list}
         sections={sections}
         keyExtractor={(item) => item.key}
@@ -295,14 +323,25 @@ const s = StyleSheet.create({
   exact: { fontSize: 17, fontWeight: '600', letterSpacing: -0.3, color: '#f2f4f8' },
   age: { fontSize: 13, fontWeight: '500' },
   heading: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 8, paddingVertical: 10 },
-  name: { flex: 1, fontSize: 15, fontWeight: '600' },
+  switcher: {
+    flexDirection: 'row', marginHorizontal: 18, marginTop: 6, marginBottom: 8,
+    backgroundColor: '#202932', borderRadius: 15, padding: 3,
+  },
+  option: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 12 },
+  active: { backgroundColor: '#34482e' },
+  optionLabel: { fontWeight: '600', fontSize: 14, flexShrink: 1 },
+  label: { flex: 1 },
+  project: { color: '#a5b1bf', fontSize: 12, lineHeight: 17 },
+  thread: { fontSize: 13, lineHeight: 20, fontWeight: '600' },
+  name: { fontSize: 15, fontWeight: '600' },
   count: { fontSize: 12, color: '#a5b1bf' },
   message: { flexDirection: 'row', gap: 7, minHeight: 46 },
   time: { color: '#aab7c4', fontVariant: ['tabular-nums'], fontSize: 13, lineHeight: 21, paddingVertical: 8 },
   rail: { width: 16, alignItems: 'center' },
   line: { position: 'absolute', width: 1.5, opacity: 0.6 },
   dot: { width: 8, height: 8, borderRadius: 4, marginTop: 14 },
-  preview: { flex: 1, color: '#edf2f7', fontSize: 15, lineHeight: 21, paddingVertical: 8 },
+  preview: { flex: 1, paddingVertical: 8 },
+  bodyText: { color: '#edf2f7', fontSize: 15, lineHeight: 21 },
   empty: { fontSize: 15, lineHeight: 23, color: '#a5b1bf', paddingVertical: 22 },
   overlay: { flex: 1, backgroundColor: '#03060ab8', justifyContent: 'flex-end' },
   sheet: {

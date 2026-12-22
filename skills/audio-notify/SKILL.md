@@ -11,6 +11,8 @@ The server is `https://nixpi.tail6650cb.ts.net:8444` (Tailscale required). The p
 
 Group every spoken update by conversation. Use the same thread ID and short, descriptive title for progress updates, completions, later turns and retries. Keep both in continuation summaries. The title appears above the messages on Android and is never read aloud. Choose a stable task name such as "Android build" (one line, at most 80 characters), omitting secrets and private details. Keep the notification text itself unchanged.
 
+When available, pass the owning project's display name with `--project-name` and stable identifier with `--project-id`. Omit unknown metadata. Do not send workspace paths.
+
 Pass `--thread-title` on every send. The helper uses `T3CODE_THREAD_ID` or, if absent, `CODEX_THREAD_ID`. If neither is available, pass `--thread-id` with the current conversation ID. If the host exposes no suitable ID, generate one UUID once and reuse it for that conversation. IDs accept 1–128 ASCII letters, digits, dots, underscores, colons or hyphens. Never reuse a thread ID across independent conversations. Each distinct message still gets its own idempotency key.
 
 Use the bundled helper (Python 3, standard library only):

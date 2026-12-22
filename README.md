@@ -34,7 +34,9 @@ Android 1.3.0 accepts silent copies. The server holds them for older clients unt
 
 ## Android message history
 
-Messages are grouped by the phone's local receipt date, then by thread ID. The most recently active thread comes first within each day, with its newest message at the top. Tap a thread heading to collapse it, tap a message for its full text and ID, or search by title, message text or thread ID. Messages without thread metadata remain separate.
+Both apps open in **Project** on each launch. Switch to **Thread** to see a conversation with its project underneath, or **Arrival** for an ungrouped feed, newest first. Day headings use the local receipt date. Projects and threads are ordered by latest activity within each day. Tap a group heading to collapse it, tap a message for its full text and ID, or search by project name, thread title, message text or thread ID.
+
+Older messages without project data inherit it from another message with the same thread ID when available. Otherwise they appear under **No project**. Messages without thread metadata remain separate in Thread view.
 
 Tap **Replay** in the message drawer to hear it again, even with listening stopped. Tap **Stop replay** or close the drawer to stop. Incoming notifications take priority. Replay requests transient audio focus and leaves history and delivery receipts unchanged.
 
@@ -161,11 +163,13 @@ Producer/admin routes require the producer bearer token. `/v1/pair` is unauthent
 | POST | `/v1/pair` | `{code,name}` → deviceId + device token |
 | GET | `/v1/devices` | Paired devices and active connection flags |
 | DELETE | `/v1/devices/:id` | Revoke device and disconnect it |
-| POST | `/v1/messages` | `{text,ttlSeconds?,deviceId?,threadId?,threadTitle?}` → 202 + id and per-device receipts |
+| POST | `/v1/messages` | `{text,ttlSeconds?,deviceId?,threadId?,threadTitle?,projectId?,projectName?}` → 202 + id and per-device receipts |
 | GET | `/v1/messages/:id` | Message and per-device delivery statuses |
 | WS | `/v1/listen` | One queued message at a time; phone acknowledges TTS completion |
 | GET | `/v1/voices` | Kokoro availability and voice choices (device credential) |
 | POST | `/v1/speech` | `{messageId,voice?}` → WAV for that device’s unexpired queued message; `{preview:true,voice?}` speaks a fixed preview sentence |
+
+Send `projectName` (1–160 characters, single line) to group by project. Include a stable `projectId` (same format as thread IDs) when available to distinguish projects with the same name. The server delivers these as metadata only. The command-line helper accepts `--project-name` and `--project-id`.
 
 Send `threadId` and `threadTitle` together or omit both. Reuse a stable conversation ID (1–128 ASCII letters, digits, dots, underscores, colons or hyphens) and a single-line title (1–80 characters). The server includes both fields in message status and WebSocket deliveries. Only `text` is spoken. The helper uses `T3CODE_THREAD_ID` or `CODEX_THREAD_ID` when given a title without an explicit ID.
 
