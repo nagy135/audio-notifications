@@ -152,7 +152,7 @@ import QuartzCore
 
     func setShown(_ show: Bool) {
         if show, let visible = NSScreen.screens.first?.visibleFrame {
-            setFrameOrigin(NSPoint(x: visible.maxX - frame.width, y: visible.maxY - frame.height - 15))
+            setFrameOrigin(NSPoint(x: visible.maxX - frame.width, y: visible.maxY - frame.height - 96))
             if !isVisible { orderFrontRegardless() }
         }
         guard showing != show else { return }
