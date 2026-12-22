@@ -39,7 +39,7 @@ export function createSpeechService({ db, now, url = '', timeoutMs = 30_000 }) {
         `
       SELECT m.text,m.expires_at,d.status FROM messages m
       JOIN deliveries d ON d.message_id=m.id
-      WHERE m.id=? AND d.device_id=?
+      WHERE m.id=? AND d.device_id=? AND d.silent=0
     `,
       )
       .get(messageId, deviceId);

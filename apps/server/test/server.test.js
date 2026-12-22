@@ -849,3 +849,101 @@ test('thread details travel with each delivery, survive retries and stay out of 
     2,
   );
 });
+
+function modeHeaders(device, mode) {
+  return {
+    headers: { Authorization: 'Bearer ' + device.token, 'X-Audio-Mode': mode },
+  };
+}
+
+test('broadcast routing follows live Mac mode, locks and disconnections without changing queued copies', async (t) => {
+  const { api, pair, listen } = await setup(t);
+  const mac = await pair(),
+    phone = await pair();
+  const desktop = listen(mac, modeHeaders(mac, 'mac-only'));
+  const mobile = listen(phone, modeHeaders(phone, 'android'));
+  await desktop.next();
+  await mobile.next();
+  async function checkRoute(text, macSilent, phoneSilent) {
+    const { body } = await api(
+      '/v1/messages',
+      { text },
+      { 'Idempotency-Key': text },
+    );
+    for (const [device, silent] of [
+      [mac, macSilent],
+      [phone, phoneSilent],
+    ]) {
+      assert.equal(
+        body.deliveries.find((d) => d.device_id === device.deviceId).silent,
+        silent,
+      );
+    }
+    return body.id;
+  }
+  async function change(mode) {
+    desktop.ws.send(JSON.stringify({ type: 'mode', mode }));
+    desktop.ws.ping();
+    await once(desktop.ws, 'pong');
+    const { body } = await api('/v1/devices');
+    assert.equal(body.devices.find((d) => d.id === mac.deviceId).mode, mode);
+  }
+  const first = await checkRoute('desktop', false, true);
+  assert.equal((await desktop.next()).silent, false);
+  assert.equal((await mobile.next()).silent, true);
+  await change('away');
+  const second = await checkRoute('locked', true, false);
+  await change('mac-only');
+  assert.equal(await checkRoute('locked', true, false), second);
+  await checkRoute('unlocked', false, true);
+  for (const [listener, status] of [
+    [desktop, 'spoken'],
+    [mobile, 'silent'],
+  ]) {
+    listener.ws.send(JSON.stringify({ type: 'ack', id: first, status }));
+    const frame = await listener.next();
+    assert.equal(frame.id, second);
+    assert.equal(frame.silent, listener === desktop);
+  }
+  const receipts = (await api('/v1/messages/' + first)).body.deliveries;
+  assert.deepEqual(receipts.map((d) => d.status).sort(), ['silent', 'spoken']);
+  const targeted = await api('/v1/messages', {
+    text: 'phone only',
+    deviceId: phone.deviceId,
+  });
+  assert.equal(targeted.body.deliveries[0].silent, false);
+  await change('both');
+  await checkRoute('shared', false, false);
+  await change('mac-only');
+  desktop.ws.close();
+  await once(desktop.ws, 'close');
+  await checkRoute('paused', true, false);
+});
+
+test('legacy phones skip silent rows until upgrade, then sync history even past speech expiry', async (t) => {
+  let clock = Date.now();
+  const { api, pair, listen } = await setup(t, { now: () => clock });
+  const mac = await pair(),
+    phone = await pair();
+  const desktop = listen(mac, modeHeaders(mac, 'mac-only'));
+  const legacy = listen(phone);
+  await desktop.next();
+  await legacy.next();
+  const first = await api('/v1/messages', { text: 'history', ttlSeconds: 1 });
+  await api('/v1/messages', { text: 'targeted', deviceId: phone.deviceId });
+  assert.equal((await legacy.next()).text, 'targeted');
+  clock += 5000;
+  const mobile = listen(phone, modeHeaders(phone, 'android'));
+  await mobile.next();
+  const msg = await mobile.next();
+  assert.equal(msg.id, first.body.id);
+  assert.equal(msg.silent, true);
+  mobile.ws.send(JSON.stringify({ type: 'ack', id: msg.id, status: 'spoken' }));
+  mobile.ws.ping();
+  await once(mobile.ws, 'pong');
+  const status = (await api('/v1/messages/' + msg.id)).body.deliveries;
+  assert.equal(
+    status.find((d) => d.device_id === phone.deviceId).status,
+    'queued',
+  );
+});

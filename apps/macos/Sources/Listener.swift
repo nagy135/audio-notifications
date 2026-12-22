@@ -14,6 +14,25 @@ import Foundation
     @Published private(set) var listening = false
     @Published private(set) var pairing = false
     @Published var error = ""
+    @Published var macOnly: Bool {
+        didSet {
+            defaults.set(macOnly, forKey: "macOnly")
+            publishMode()
+        }
+    }
+    var locked = false {
+        didSet { if locked != oldValue { publishMode() } }
+    }
+    private var mode: String { locked ? "away" : macOnly ? "mac-only" : "both" }
+
+    private func publishMode() {
+        guard let ws = socket, connection == "Listening" else { return }
+        // URLSession queues these frames in order, even during playback.
+        ws.send(.string(#"{"type":"mode","mode":"\#(mode)"}"#)) { error in
+            if error != nil { ws.cancel(with: .goingAway, reason: nil) }
+        }
+    }
+
     @Published var useKokoro: Bool {
         didSet { defaults.set(useKokoro, forKey: "useKokoro") }
     }
@@ -38,6 +57,7 @@ import Foundation
         mute = SpeechMute(defaults: defaults)
         self.output = output ?? SpeechPlayer(mute: mute)
         self.receiptDirectory = receiptDirectory
+        macOnly = defaults.object(forKey: "macOnly") as? Bool ?? true
         useKokoro = defaults.object(forKey: "useKokoro") as? Bool ?? true
         if let credentials {
             do { try configure(credentials) } catch { self.error = error.localizedDescription }
@@ -111,6 +131,8 @@ import Foundation
                 components.path = "/v1/listen"
                 var request = URLRequest(url: components.url!)
                 request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
+                let initialMode = mode
+                request.setValue(initialMode, forHTTPHeaderField: "X-Audio-Mode")
                 request.timeoutInterval = 15
                 let ws = api.session.webSocketTask(with: request)
                 ws.maximumMessageSize = 16 * 1024
@@ -146,6 +168,7 @@ import Foundation
                     let envelope = try JSONDecoder().decode(Envelope.self, from: data)
                     if envelope.type == "ready" {
                         connection = "Listening"
+                        if mode != initialMode { publishMode() }
                         retry = 1
                     } else if envelope.type == "message" {
                         let message = try JSONDecoder().decode(IncomingMessage.self, from: data)
@@ -188,7 +211,15 @@ import Foundation
         let record = HistoryMessage(message)
         do {
             if try history?.insert(record) == true { messages.insert(record, at: 0) }
+            if history != nil { historyError = "" }
         } catch { historyError = error.localizedDescription }
+        if message.silent == true {
+            // The history database deduplicates by ID if this ack is lost.
+            let saved = history != nil && historyError.isEmpty
+            try await send(Receipt(id: message.id, status: saved ? "silent" : "failed",
+                                   error: saved ? nil : "Could not save history"), socket: socket)
+            return
+        }
         stopReplay()
         active = message
         watchdog = Task {

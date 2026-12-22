@@ -11,7 +11,10 @@ import AppKit
         window.title = "Edge tab test"
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let listener = Listener(receiptDirectory: directory)
+        let suite = "edge-tests-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let listener = Listener(receiptDirectory: directory, defaults: defaults)
         let tab = EdgeTab(window: window, listener: listener)
         let button = tab.contentView!.subviews.first as! NSButton
         func wait(_ seconds: TimeInterval) {
@@ -73,8 +76,16 @@ import AppKit
         precondition(tab.frame.maxY == collapsed.maxY && tab.frame.height > collapsed.height)
         let clip = tab.contentView!
         precondition(clip.hitTest(NSPoint(x: 11, y: tab.frame.height - 18)) === button)
-        let speaker = clip.hitTest(NSPoint(x: 11, y: 15)) as! NSButton
+        let speaker = clip.hitTest(NSPoint(x: 11, y: 45)) as! NSButton
         precondition(speaker !== button && speaker.acceptsFirstMouse(for: nil))
+        let laptop = clip.hitTest(NSPoint(x: 11, y: 15)) as! NSButton
+        precondition(laptop !== speaker && laptop.image != nil && laptop.acceptsFirstMouse(for: nil))
+        precondition(listener.macOnly && laptop.toolTip == "Turn off Mac only")
+        laptop.performClick(nil)
+        precondition(!listener.macOnly && laptop.toolTip == "Turn on Mac only")
+        precondition(!Listener(defaults: defaults).macOnly && !app.isActive && !tab.isKeyWindow)
+        listener.macOnly = true
+        precondition(laptop.toolTip == "Turn off Mac only")
         let expanded = tab.frame
         let outsideWaveform = NSPoint(x: -1, y: expanded.height - 18)
         tab.mouseExited(with: crossing(.mouseExited, at: outsideWaveform))
@@ -104,7 +115,7 @@ import AppKit
         wait(0.04)
         tab.mouseEntered(with: enter)
         wait(0.25)
-        precondition(clip.hitTest(NSPoint(x: 11, y: 15)) === speaker)
+        precondition(clip.hitTest(NSPoint(x: 11, y: 45)) === speaker)
         tab.mouseExited(with: exit)
         move(to: exit.locationInWindow)
         // Re-entering from the side during collapse must not reopen the speaker.

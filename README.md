@@ -18,6 +18,20 @@ Native macOS and Expo / React Native Android listeners with a persistent Node.js
 5. Under **Android fallback voice**, tap **Choose Android voice** to browse and search the current Android speech engine’s available voices. Each voice shows its language and whether it needs internet. **Test selected voice** here deliberately tests Android speech. **Automatic** prefers an installed offline voice in your phone’s language (falling back to US English).
 6. Set media volume, then lock the phone. The persistent notification includes a Stop action.
 
+## Mac only and automatic handoff
+
+In macOS 1.2.0 the **Mac only** switch is on by default. Change it in the main window or hover over the right-edge waveform and click the laptop below the speaker. Blue means enabled. Leave the Android listener running.
+
+| State when a broadcast arrives | Mac | Android |
+|---|---|---|
+| Unlocked, Mac only on | Speaks | History |
+| Unlocked, Mac only off | Speaks | Speaks |
+| Mac locked, paused, asleep or disconnected | History | Speaks |
+
+Unlocking restores the saved switch. Each message keeps its original route, including on reconnect. Both apps save history and support manual replay. An explicit device target bypasses this routing. Quitting the Mac app still disables automatic skill sends. Keep it open when leaving the desk.
+
+Android 1.3.0 accepts silent copies. The server holds them for older clients until upgrade or normal message cleanup, so an older APK cannot speak a silent copy. After installing, check that listening is running.
+
 ## Android message history
 
 Messages are grouped by the phone's local receipt date, then by thread ID. The most recently active thread comes first within each day, with its newest message at the top. Tap a thread heading to collapse it, tap a message for its full text and ID, or search by title, message text or thread ID. Messages without thread metadata remain separate.
@@ -123,7 +137,7 @@ The producer/admin bearer token is in the deployment's `.env`. Agent config on e
 {"url":"https://nixpi.tail6650cb.ts.net:8444","token":"YOUR_API_TOKEN"}
 ```
 
-Install the skill directory into `~/.codex/skills/audio-notify`. Its `scripts/notify.py` helper can create a pairing code, list devices, send a message, and wait for spoken receipts. Device tokens cannot send messages or administer the service. Pair codes are single use, valid seven days, and rate limited. Only credential hashes are stored in SQLite. Never put producer credentials in an APK or public relay upload.
+Install the skill directory into `~/.codex/skills/audio-notify`. Its `scripts/notify.py` helper can create a pairing code, list devices, send a message, and wait for playback receipts. Device tokens cannot send messages or administer the service. Pair codes are single use, valid seven days, and rate limited. Only credential hashes are stored in SQLite. Never put producer credentials in an APK or public relay upload.
 
 The `kokoro` container has no published port. Its model assets are checksum-verified during image build, and the service is limited to two CPUs, 1.2 GB RAM and one synthesis job at a time. The server processes distinct jobs in arrival order, shares queued and running work, and caches up to 32 MB of audio in memory for two minutes. The synthesis queue lives in memory. The separate notification queue persists in SQLite. Credentials and notification text are not written to speech logs. Model warm-up or failure never prevents the notification server from starting. Leave `KOKORO_URL` unset when running Node alone to retain Android-only operation.
 
@@ -159,9 +173,11 @@ Send `threadId` and `threadTitle` together or omit both. Reuse a stable conversa
 python3 skills/audio-notify/scripts/notify.py send 'Tests passed.' --thread-id build-42 --thread-title 'Android build'
 ```
 
-Text is 1–2000 characters. Default TTL is 300 seconds; range 1–86400. Without deviceId, sends to all currently paired devices (409 if none). Newly paired devices do not receive previous broadcasts. `Idempotency-Key` prevents duplicate POSTs, with 409 for a reused key with different payload. Receipts and keys are retained seven days after expiry. Offline queues survive restarts; unexpired messages replay on reconnect. Delivery states are `queued`, `spoken`, `failed`, `expired`. Queued means accepted, not heard.
+Text is 1–2000 characters. Default TTL is 300 seconds; range 1–86400. Without deviceId, sends to all currently paired devices (409 if none). Newly paired devices do not receive previous broadcasts. `Idempotency-Key` prevents duplicate POSTs, with 409 for a reused key with different payload. Receipts and keys are retained seven days after expiry. Offline queues survive restarts; unexpired messages replay on reconnect. Delivery states are `queued`, `spoken`, `silent`, `failed`, `expired`. Each receipt includes a boolean `silent`. For a history copy, `queued` means pending sync and status `silent` confirms storage. Speech expires at the TTL. Silent history can still sync until normal cleanup seven days after expiry.
 
-The phone durably remembers its last 200 acknowledgements to avoid replay after a connection drop. Delivery is at least once: a process crash after speech but before persisting the receipt, an audio-focus interruption, or receipt eviction can cause a repeated phrase. Expiry is checked before speech starts, so an already-speaking message may finish after expiry. TTS completion does not prove the user heard the message.
+Listeners send `X-Audio-Mode` on WebSocket upgrade. Android sends `android`. The Mac sends `mac-only`, `both` or `away` and sends a frame such as `{"type":"mode","mode":"away"}` when availability changes. Only the Mac identity persists. Its exclusive mode ends on disconnect. The server records the routing decision per delivery and includes `silent` in the message frame. Clients acknowledge silent copies after saving history, without requesting speech or taking audio focus.
+
+The phone durably remembers its last 200 playback acknowledgements to avoid replay after a connection drop. Delivery is at least once: a process crash after speech but before persisting the receipt, an audio-focus interruption, or receipt eviction can cause a repeated phrase. Expiry is checked before speech starts, so an already-speaking message may finish after expiry. TTS completion does not prove the user heard the message.
 
 ## Validation
 

@@ -79,9 +79,12 @@ private struct PlaybackControls: View {
     var body: some View {
         VStack(spacing: 6) {
             if !mute.warning.isEmpty { warning(mute.warning) }
-            HStack(spacing: 18) {
+            HStack(spacing: 8) {
                 Toggle("Kokoro", isOn: $listener.useKokoro)
                     .help("Use the Kokoro Sarah voice, with macOS speech as a fallback")
+                Spacer()
+                Toggle("Mac only", isOn: $listener.macOnly)
+                    .help("Play broadcasts only on this Mac while unlocked. Lock or pause to listen on Android.")
                 Spacer()
                 Toggle("Mute other apps while speaking", isOn: $mute.enabled)
                     .disabled(!SpeechMute.supported)
@@ -172,6 +175,14 @@ private struct PairingView: View {
             alert.runModal()
         }
         listener = Listener()
+        let distributed = DistributedNotificationCenter.default()
+        distributed.addObserver(self, selector: #selector(screenLocked),
+                                name: Notification.Name("com.apple.screenIsLocked"), object: nil,
+                                suspensionBehavior: .deliverImmediately)
+        distributed.addObserver(self, selector: #selector(screenUnlocked),
+                                name: Notification.Name("com.apple.screenIsUnlocked"), object: nil,
+                                suspensionBehavior: .deliverImmediately)
+        refreshLockState()
         do {
             if let credentials = try CredentialStore.load() { try listener.configure(credentials) }
         } catch { listener.error = error.localizedDescription }
@@ -193,12 +204,21 @@ private struct PairingView: View {
         listener.start()
     }
 
+    @objc private func screenLocked() { listener.locked = true }
+    @objc private func screenUnlocked() { listener.locked = false }
+
+    private func refreshLockState() {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return }
+        listener.locked = session["CGSSessionScreenIsLocked"] as? Bool ?? false
+    }
+
     @objc private func willSleep() {
         resumeAfterSleep = listener.listening
         if resumeAfterSleep { listener.stop() } else { listener.stopReplay() }
     }
 
     @objc private func wokeUp() {
+        refreshLockState()
         guard resumeAfterSleep || listener.listening else { return }
         resumeAfterSleep = false
         listener.stop()

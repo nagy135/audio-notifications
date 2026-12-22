@@ -147,7 +147,7 @@ class ListenerService : Service() {
       val p = Store.prefs(this)
       val url = p.getString("url", "")!!.replaceFirst("https://", "wss://") + "/v1/listen"
       update("Connecting…")
-      val request = Request.Builder().url(url).header("Authorization", "Bearer ${Store.token(this)}").build()
+      val request = Request.Builder().url(url).header("X-Audio-Mode", "android").header("Authorization", "Bearer ${Store.token(this)}").build()
       Log.i(TAG, "Connecting attempt=$connectionAttempt server=${request.url.host}:${request.url.port} deviceId=${p.getString("deviceId", "")}")
       socket = client.newWebSocket(request, object : WebSocketListener() {
         override fun onOpen(ws: WebSocket, response: Response) { handler.post {
@@ -166,6 +166,21 @@ class ListenerService : Service() {
             val receipts = JSONObject(Store.prefs(this@ListenerService).getString("receipts", "{}")!!)
             if (receipts.has(id)) { ws.send(receipts.getJSONObject(id).toString()); return@post }
             if (active?.optString("id") == id) return@post
+            // A history copy never interrupts replay or takes audio focus. The unique
+            // history ID also makes a disconnect before the acknowledgement safe.
+            if (m.optBoolean("silent")) {
+              MessageHistory.receive(this@ListenerService, m) { saved ->
+                handler.post {
+                  if (socket === ws && !destroyed) {
+                    val ack = JSONObject().put("type", "ack").put("id", id)
+                    if (saved) ack.put("status", "silent")
+                    else ack.put("status", "failed").put("error", "Could not save history")
+                    ws.send(ack.toString())
+                  }
+                }
+              }
+              return@post
+            }
             // The server sends one unacknowledged message at a time. A local voice test may still be playing.
             if (active != null) { ws.close(1000, "Busy; retry"); return@post }
             MessageHistory.receive(this@ListenerService, m)

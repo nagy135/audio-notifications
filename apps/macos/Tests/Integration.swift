@@ -216,6 +216,37 @@ import Foundation
         try await wait("preemption receipt") { try await status(priority) == "spoken" }
         assert(listener.messages.map(\.id) == [priority] + originalIDs)
         print("PASS: stop replay, live notifications take priority, closing details preserves live speech")
+        func serverMode() async throws -> String? {
+            var request = URLRequest(url: URL(string: url + "/v1/devices")!)
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let result = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            return (result["devices"] as! [[String: Any]]).first?["mode"] as? String
+        }
+        try await wait("default Mac only") { try await serverMode() == "mac-only" }
+        listener.macOnly = false
+        try await wait("both speakers") { try await serverMode() == "both" }
+        listener.macOnly = true
+        listener.locked = true
+        try await wait("lock handoff") { try await serverMode() == "away" }
+        let count = speechAfterRelaunch.spoken.count
+        let locked = try await post("/v1/messages", ["text": "While locked"])["id"] as! String
+        try await wait("silent history receipt") { try await status(locked) == "silent" }
+        assert(listener.messages.first?.id == locked && speechAfterRelaunch.spoken.count == count)
+        listener.stop()
+        try await wait("offline") { try await serverMode() == nil }
+        let asleep = try await post("/v1/messages", ["text": "During sleep"])["id"] as! String
+        listener.start()
+        try await wait("still locked after wake") { try await serverMode() == "away" }
+        try await wait("history on wake") { try await status(asleep) == "silent" }
+        listener.locked = false
+        try await wait("unlock restores Mac only") { try await serverMode() == "mac-only" }
+        assert(listener.messages.first?.id == asleep && speechAfterRelaunch.spoken.count == count)
+        speechAfterRelaunch.hold = false
+        let back = try await post("/v1/messages", ["text": "Back at desk"])["id"] as! String
+        try await wait("speaker restored") { try await status(back) == "spoken" }
+        assert(speechAfterRelaunch.spoken.count == count + 1)
+        print("PASS: live routing, lock, silent history, sleep, wake and unlock")
         listener.stop()
         try await checkHistory(root)
 

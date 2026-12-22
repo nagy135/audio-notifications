@@ -6,6 +6,8 @@ import QuartzCore
 @MainActor final class EdgeTab: NSPanel {
     private let button: WaveformButton
     private let speaker: TabButton
+    private let laptop: TabButton
+    private let controls: NSView
     private let listener: Listener
     private var observation: AnyCancellable?
     private var hovered = false
@@ -19,6 +21,9 @@ import QuartzCore
         button = WaveformButton(frame: frame.offsetBy(dx: frame.width, dy: 0))
         let speakerFrame = NSRect(x: 0, y: 0, width: frame.width, height: 30)
         speaker = TabButton(frame: speakerFrame.offsetBy(dx: 0, dy: speakerFrame.height))
+        laptop = TabButton(frame: speakerFrame)
+        let height = 2 * speakerFrame.height
+        controls = NSView(frame: NSRect(x: 0, y: height, width: frame.width, height: height))
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         title = "Show Audio Notifications"
@@ -46,35 +51,51 @@ import QuartzCore
         button.setAccessibilityLabel(title)
         clip.addSubview(button)
 
-        // Reveal the speaker from behind the waveform, never over it.
+        // Reveal both controls from behind the waveform, never over it.
         let drawer = NSView(frame: NSRect(x: 0, y: 0, width: frame.width, height: 0))
         drawer.autoresizingMask = [.height]
         drawer.wantsLayer = true
         drawer.layer?.masksToBounds = true
         clip.addSubview(drawer)
-        speaker.contentTintColor = .white
-        speaker.title = ""
-        speaker.isBordered = false
-        speaker.imagePosition = .imageOnly
-        speaker.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-        speaker.target = self
+        drawer.addSubview(controls)
+        for control in [speaker, laptop] {
+            control.contentTintColor = .white
+            control.title = ""
+            control.isBordered = false
+            control.imagePosition = .imageOnly
+            control.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            control.target = self
+            controls.addSubview(control)
+        }
         speaker.action = #selector(toggleListening)
-        drawer.addSubview(speaker)
+        laptop.action = #selector(toggleMacOnly)
+        laptop.image = NSImage(systemSymbolName: "laptopcomputer", accessibilityDescription: "Mac only")
 
-        // Track both controls together so crossing the seam keeps the drawer open.
+        // Track the whole drawer so crossing a seam keeps it open.
         clip.addTrackingArea(NSTrackingArea(rect: .zero, options: [
             .activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved, .cursorUpdate
         ], owner: self, userInfo: nil))
-        observation = listener.$listening.combineLatest(listener.$credentials).sink { [weak self] listening, credentials in
-            guard let self else { return }
-            let label = listening ? "Pause listening" : "Resume listening"
-            self.speaker.image = NSImage(systemSymbolName: listening ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                                         accessibilityDescription: label)
-            self.speaker.toolTip = label
-            self.speaker.setAccessibilityLabel(label)
-            self.speaker.isEnabled = credentials != nil
-            self.button.paused = !listening && credentials != nil
-        }
+        observation = listener.$listening.combineLatest(listener.$credentials, listener.$macOnly)
+            .sink { [weak self] listening, credentials, macOnly in
+                guard let self else { return }
+                let label = listening ? "Pause listening" : "Resume listening"
+                self.speaker.image = NSImage(systemSymbolName: listening ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                                             accessibilityDescription: label)
+                self.speaker.toolTip = label
+                self.speaker.setAccessibilityLabel(label)
+                self.speaker.isEnabled = credentials != nil
+                let action = macOnly ? "Turn off Mac only" : "Turn on Mac only"
+                self.laptop.isEnabled = credentials != nil
+                self.laptop.selected = macOnly
+                self.laptop.toolTip = action
+                self.laptop.setAccessibilityLabel(action)
+                self.button.paused = !listening && credentials != nil
+            }
+    }
+
+    @objc private func toggleMacOnly() {
+        guard hovered else { return }
+        listener.macOnly.toggle()
     }
 
     @objc private func toggleListening() {
@@ -84,7 +105,7 @@ import QuartzCore
 
     private func resizeDrawer(_ expanded: Bool) {
         var rect = frame
-        let height = button.frame.height + (expanded ? speaker.frame.height : 0)
+        let height = button.frame.height + (expanded ? controls.frame.height : 0)
         guard rect.height != height else { return }
         rect.origin.y = rect.maxY - height
         rect.size.height = height
@@ -105,20 +126,20 @@ import QuartzCore
         button.setHovered(inside)
         guard speaker.isEnabled else { return }
         if inside { resizeDrawer(true) }
-        let destination = NSPoint(x: 0, y: inside ? 0 : speaker.frame.height)
+        let destination = NSPoint(x: 0, y: inside ? 0 : controls.frame.height)
         if !showing || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            speaker.setFrameOrigin(destination)
+            controls.setFrameOrigin(destination)
             resizeDrawer(inside)
             return
         }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.15
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            speaker.animator().setFrameOrigin(destination)
+            controls.animator().setFrameOrigin(destination)
         } completionHandler: { [weak self] in
             Task { @MainActor in
                 guard let self, self.hovered == inside else { return }
-                // Give the desktop its hit area back once the speaker has slid away.
+                // Give the desktop its hit area back once the drawer has slid away.
                 if !inside { self.resizeDrawer(false) }
                 self.invalidateShadow()
             }
@@ -210,6 +231,9 @@ import QuartzCore
 }
 
 private class TabButton: NSButton {
+    var selected = false {
+        didSet { needsDisplay = true }
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func resetCursorRects() {
@@ -221,7 +245,7 @@ private class TabButton: NSButton {
         // Extend beyond the right edge to leave just the two left corners rounded.
         let shape = NSBezierPath(roundedRect: NSRect(x: 0.5, y: 0.5, width: bounds.width + 10,
                                                      height: bounds.height - 1), xRadius: 10, yRadius: 10)
-        let idle = NSColor(srgbRed: 0.05, green: 0.125, blue: 0.185, alpha: 0.94)
+        let idle = selected ? NSColor.systemBlue : NSColor(srgbRed: 0.05, green: 0.125, blue: 0.185, alpha: 0.94)
         let active = NSColor(srgbRed: 0.025, green: 0.36, blue: 0.38, alpha: 1)
         (idle.blended(withFraction: hoverAmount, of: active) ?? idle).setFill()
         shape.fill()

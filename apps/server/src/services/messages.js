@@ -58,9 +58,10 @@ export function createMessageService({ db, now, delivery }) {
     if (!message) throw httpError(404, 'Message not found');
     const deliveries = db
       .prepare(
-        'SELECT device_id,status,updated_at,error FROM deliveries WHERE message_id=?',
+        'SELECT device_id,status,updated_at,error,silent FROM deliveries WHERE message_id=?',
       )
-      .all(id);
+      .all(id)
+      .map((row) => ({ ...row, silent: Boolean(row.silent) }));
     return { ...message, deliveries };
   }
 
@@ -90,12 +91,22 @@ export function createMessageService({ db, now, delivery }) {
 
     const recipients =
       deviceId === undefined
-        ? db.prepare('SELECT id FROM devices').all()
+        ? db
+            .prepare(
+              `SELECT id, device_id IS NOT NULL AS mac FROM devices
+            LEFT JOIN mac_listeners ON device_id=id`,
+            )
+            .all()
         : db.prepare('SELECT id FROM devices WHERE id=?').all(deviceId);
     if (!recipients.length) {
       throw httpError(409, 'No paired recipient; pair your phone first');
     }
 
+    // Choose once, before enqueueing. Reconnects and idempotent retries must
+    // never turn a history copy into a second playback.
+    const exclusive = recipients.find(
+      (r) => r.mac && delivery.mode(r.id) === 'mac-only',
+    );
     const id = randomUUID();
     const createdAt = now();
     transaction(db, () => {
@@ -115,9 +126,12 @@ export function createMessageService({ db, now, delivery }) {
         );
       }
       for (const recipient of recipients) {
+        const silent = exclusive
+          ? recipient !== exclusive
+          : recipient.mac && delivery.mode(recipient.id) !== 'both';
         db.prepare(
-          'INSERT INTO deliveries(message_id,device_id,updated_at) VALUES(?,?,?)',
-        ).run(id, recipient.id, createdAt);
+          'INSERT INTO deliveries(message_id,device_id,updated_at,silent) VALUES(?,?,?,?)',
+        ).run(id, recipient.id, createdAt, silent ? 1 : 0);
       }
     });
     for (const recipient of recipients) delivery.pump(recipient.id);

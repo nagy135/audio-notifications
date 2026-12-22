@@ -49,6 +49,7 @@ export function createDeviceService({ db, now, delivery }) {
       .map((device) => ({
         ...device,
         connected: delivery.isConnected(device.id),
+        mode: delivery.mode(device.id),
       }));
   }
 

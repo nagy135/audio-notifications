@@ -76,9 +76,10 @@ or minimizing the window leaves the marker in place. The command-line pairing
 flow does not create it.
 
 When the app is in the background, a 22 × 36 point waveform tab slides in at
-the right edge of the primary display. Hover over the waveform to slide a speaker
-button down. Click the speaker to pause or resume listening without switching
+the right edge of the primary display. Hover over the waveform to reveal the speaker and laptop buttons. Click the speaker to pause or resume listening without switching
 apps. While paused, the waveform is orange with a white diagonal slash.
+The laptop below the speaker turns blue when **Mac only** is on. The same switch
+appears next to Kokoro in the main window. The preference persists across launches.
 Click the waveform itself to bring the listener forward, including when
 minimized or hidden. The tab slides away when the app is active.
 While hovered, the tab uses the private WindowServer connection property
@@ -104,9 +105,13 @@ Reduce Motion disables the slide.
 - Network failures retry automatically with delays from one to thirty seconds.
   Wake from system sleep restarts the connection. Revocation or a replacement
   connection stops retries and displays an explanation.
-- Each Mac has a separate pairing from the phone. Untargeted messages play on both;
-  `deviceId` targets one device.
-- A receipt is sent only after playback finishes. The last 200 receipts are saved
+- **Mac only** defaults to on. While unlocked, broadcasts play here and appear
+  silently in Android history. Turn it off to play on both devices. Lock, pause
+  or sleep to route new broadcasts to Android automatically. Unlocking restores
+  the saved preference. Silent copies sync to Mac history without playing on
+  reconnect. Leave the Android listener running. Explicit `deviceId` sends
+  still play on the selected device.
+- History copies are acknowledged after saving. Spoken receipts follow playback. The last 200 receipts are saved
   atomically under `~/Library/Application Support/Audio Notifications/` to suppress
   replay after reconnect or relaunch. The app skips expired messages and bounds
   playback to 150 seconds. Pause/quit during playback leaves the message queued.

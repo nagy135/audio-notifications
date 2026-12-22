@@ -35,7 +35,7 @@ object MessageHistory {
     }.also { helper = it }
   }
 
-  fun receive(context: Context, message: JSONObject) {
+  fun receive(context: Context, message: JSONObject, onSaved: ((Boolean) -> Unit)? = null) {
     val values = ContentValues().apply {
       put("id", message.getString("id"))
       put("received_at", System.currentTimeMillis())
@@ -48,7 +48,9 @@ object MessageHistory {
       try {
         val seq = store.writableDatabase.insertWithOnConflict("history", null, values, SQLiteDatabase.CONFLICT_IGNORE)
         if (seq != -1L) revision++
+        onSaved?.invoke(true)
       } catch (error: android.database.SQLException) {
+        onSaved?.invoke(false)
         Log.w("AudioListener", "Could not save message history: ${error.javaClass.simpleName}")
       }
     }

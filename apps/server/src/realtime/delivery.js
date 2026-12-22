@@ -4,7 +4,8 @@ import { hash } from '../lib/auth.js';
 import { httpError } from '../lib/errors.js';
 
 const DELIVERY_TIMEOUT_MS = 180_000;
-const ACK_STATUSES = new Set(['spoken', 'failed', 'expired']);
+const MAC_MODES = new Set(['mac-only', 'both', 'away']);
+const ACK_STATUSES = new Set(['spoken', 'silent', 'failed', 'expired']);
 
 export function createDeliveryService({ db, now, rateLimiter, logger }) {
   const clients = new Map();
@@ -35,7 +36,7 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
     db.prepare(
       `
       UPDATE deliveries SET status='expired',updated_at=?
-      WHERE status='queued'
+      WHERE status='queued' AND silent=0
         AND message_id IN (SELECT id FROM messages WHERE expires_at<=?)
         ${exclusions ? `AND NOT (${exclusions})` : ''}
     `,
@@ -49,22 +50,26 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
     const message = db
       .prepare(
         `
-      SELECT m.*,t.thread_id,t.thread_title FROM messages m
+      SELECT m.*,d.silent,t.thread_id,t.thread_title FROM messages m
       JOIN deliveries d ON d.message_id=m.id
       LEFT JOIN message_threads t ON t.message_id=m.id
-      WHERE d.device_id=? AND d.status='queued'
+      WHERE d.device_id=? AND d.status='queued' AND (d.silent=0 OR ?)
       ORDER BY m.created_at,m.rowid LIMIT 1
     `,
       )
-      .get(deviceId);
+      // An older listener would read a history copy aloud. Skip those rows
+      // until an upgraded listener connects, without blocking normal speech.
+      .get(deviceId, ws.mode ? 1 : 0);
     if (!message) return;
 
     ws.inflight = message.id;
+    ws.silent = Boolean(message.silent);
     ws.send(
       JSON.stringify({
         type: 'message',
         id: message.id,
         text: message.text,
+        silent: ws.silent,
         threadId: message.thread_id ?? undefined,
         threadTitle: message.thread_title ?? undefined,
         expiresAt: message.expires_at,
@@ -79,10 +84,22 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
 
   function acknowledge(deviceId, ws, raw) {
     try {
+      if (clients.get(deviceId) !== ws) return;
       const ack = JSON.parse(raw.toString());
       if (
+        ack.type === 'mode' &&
+        MAC_MODES.has(ws.mode) &&
+        MAC_MODES.has(ack.mode)
+      ) {
+        ws.mode = ack.mode;
+        return;
+      }
+      if (
         ack.type !== 'ack' ||
+        !ws.inflight ||
         ack.id !== ws.inflight ||
+        (ack.status === 'silent' && !ws.silent) ||
+        (ack.status === 'spoken' && ws.silent) ||
         !ACK_STATUSES.has(ack.status)
       )
         return;
@@ -106,7 +123,15 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
     }
   }
 
-  function connect(deviceId, ws, context) {
+  function connect(deviceId, ws, context, mode) {
+    // Persist identity so broadcasts sent during sleep or pause stay silent
+    // on this Mac. Exclusivity only lives on a connected WebSocket.
+    if (MAC_MODES.has(mode)) {
+      db.prepare('INSERT OR IGNORE INTO mac_listeners VALUES(?)').run(deviceId);
+      ws.mode = mode;
+    } else if (mode === 'android') {
+      ws.mode = mode;
+    }
     const previous = clients.get(deviceId);
     if (previous) {
       logger('ws_replaced', {
@@ -162,7 +187,7 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
         .get(hash(bearer));
       if (!device) throw httpError(401, 'Unauthorized');
       wss.handleUpgrade(req, socket, head, (ws) =>
-        connect(device.id, ws, context),
+        connect(device.id, ws, context, req.headers['x-audio-mode']),
       );
     } catch (error) {
       reject(req, socket, error.status || 400, error.message);
@@ -213,6 +238,7 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
     upgrade,
     heartbeat,
     isConnected,
+    mode: (id) => (isConnected(id) ? clients.get(id).mode : undefined),
     disconnect,
     close,
   };

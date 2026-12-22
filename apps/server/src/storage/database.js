@@ -14,6 +14,9 @@ export function openDatabase(path) {
       token_hash TEXT UNIQUE NOT NULL,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS mac_listeners (
+      device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS pairing (
       code_hash TEXT PRIMARY KEY,
       expires_at INTEGER NOT NULL
@@ -40,6 +43,16 @@ export function openDatabase(path) {
       PRIMARY KEY (message_id, device_id)
     );
   `);
+  if (
+    !db
+      .prepare('PRAGMA table_info(deliveries)')
+      .all()
+      .some((column) => column.name === 'silent')
+  ) {
+    db.exec(
+      'ALTER TABLE deliveries ADD COLUMN silent INTEGER NOT NULL DEFAULT 0',
+    );
+  }
   return db;
 }
 

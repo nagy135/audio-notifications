@@ -5,7 +5,7 @@ description: Send a short spoken notification to Viktor's paired Android phone t
 
 # Audio Notify
 
-Send only the notification the user requested. It will be spoken aloud on every paired phone unless a device is selected. Prefer one or two short sentences; omit credentials and unnecessarily sensitive content.
+Send only the notification the user requested. Broadcast normally. The Mac controls automatic playback. Use `--device` only for an explicitly targeted send. Prefer one or two short sentences; omit credentials and unnecessarily sensitive content.
 
 The server is `https://nixpi.tail6650cb.ts.net:8444` (Tailscale required). The phone must be paired, listening, and reachable. Agent credentials live in `~/.config/audio-notifications/client.json` on the Mac and nixpi; never print them or embed them in source/APKs.
 
@@ -23,7 +23,7 @@ python3 scripts/notify.py status MESSAGE_ID
 
 Resolve `scripts/notify.py` relative to this skill folder. `send` accepts `--device DEVICE_ID`, `--ttl 300`, and `--key UNIQUE_REQUEST_ID`. It generates an idempotency key if omitted and prints it before sending. Reuse that key and the same payload after an uncertain timeout; do not blindly send a new request that might speak twice. Keys/receipts are retained seven days after message expiry.
 
-`202` means queued, not spoken. Report spoken only when the delivery status is `spoken`; `failed`, `expired`, and a still-queued message are distinct results. A spoken receipt means Android's TTS engine finished, not proof that the person heard it. The helper exits 0 only for successful API operations (or, with `--wait`, when every recipient reports spoken); it exits 2 if delivery failed, expired, or remains queued after the wait. An offline phone receives queued messages upon reconnection until their TTL expires (default five minutes).
+A `202` response means the server queued the message. Only `spoken` confirms playback completion. A `silent` receipt confirms a history copy. A queued copy with `silent: true` still awaits history sync and never plays automatically. The helper's `--wait` waits for audible recipients and accepts silent copies without waiting for offline history sync. It exits 2 on failure, expiry or pending audible playback at timeout. A skipped send exits 0 without a delivery receipt. Speech expires after five minutes by default.
 
 REST equivalent:
 
