@@ -15,8 +15,18 @@ import AppKit
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let listener = Listener(receiptDirectory: directory, defaults: defaults)
-        let tab = EdgeTab(window: window, listener: listener)
-        let button = tab.contentView!.subviews.first as! NSButton
+        let tab = EdgeTab(window: window, listener: listener, defaults: defaults)
+        func find(_ label: String, in view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.toolTip == label { return button }
+            return view.subviews.lazy.compactMap { find(label, in: $0) }.first
+        }
+        let button = find("Show Audio Notifications", in: tab.contentView!)!
+        let minimizer = find("Minimize tab", in: tab.contentView!)!
+        let strip = find("Restore tab", in: tab.contentView!)!
+        /// The waveform's left edge within the panel. It equals the panel width when hidden.
+        var offset: CGFloat { button.convert(button.bounds, to: nil).minX }
+        /// A point on the waveform's column, whichever way the panel has grown.
+        func column(_ y: CGFloat) -> NSPoint { NSPoint(x: tab.frame.width - 11, y: y) }
         func wait(_ seconds: TimeInterval) {
             RunLoop.main.run(until: Date().addingTimeInterval(seconds))
         }
@@ -26,13 +36,13 @@ import AppKit
         precondition(tab.isVisible && !tab.ignoresMouseEvents)
         precondition(tab.frame.size == NSSize(width: 22, height: 36))
         precondition(tab.frame.maxX == NSScreen.screens.first!.visibleFrame.maxX)
-        precondition(button.frame.minX == 0 && button.acceptsFirstMouse(for: nil))
+        precondition(offset == 0 && button.acceptsFirstMouse(for: nil))
         precondition(tab.acceptsMouseMovedEvents && !tab.isKeyWindow)
         precondition(tab.contentView!.trackingAreas.contains {
             $0.options.contains([.cursorUpdate, .activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved])
         })
 
-        func image() -> Data {
+        func image(of button: NSButton = button) -> Data {
             let bitmap = button.bitmapImageRepForCachingDisplay(in: button.bounds)!
             button.cacheDisplay(in: button.bounds, to: bitmap)
             return bitmap.tiffRepresentation!
@@ -55,7 +65,7 @@ import AppKit
             let hand = NSCursor.pointingHand
             return visible.hotSpot == hand.hotSpot && visible.image.size == hand.image.size
         }
-        var enter: NSEvent { crossing(.mouseEntered, at: NSPoint(x: 11, y: tab.frame.height - 18)) }
+        var enter: NSEvent { crossing(.mouseEntered, at: column(tab.frame.height - 18)) }
         let exit = crossing(.mouseExited, at: NSPoint(x: -1, y: 15))
         let collapsed = tab.frame
         tab.mouseEntered(with: enter)
@@ -75,10 +85,12 @@ import AppKit
         precondition(image() != idle && !tab.isKeyWindow)
         precondition(tab.frame.maxY == collapsed.maxY && tab.frame.height > collapsed.height)
         let clip = tab.contentView!
-        precondition(clip.hitTest(NSPoint(x: 11, y: tab.frame.height - 18)) === button)
-        let speaker = clip.hitTest(NSPoint(x: 11, y: 45)) as! NSButton
+        precondition(clip.hitTest(column(tab.frame.height - 18)) === button)
+        precondition(tab.frame.maxX == collapsed.maxX && tab.frame.size == NSSize(width: 44, height: 96))
+        precondition(clip.hitTest(NSPoint(x: 11, y: tab.frame.height - 18)) === minimizer && minimizer.acceptsFirstMouse(for: nil))
+        let speaker = clip.hitTest(column(45)) as! NSButton
         precondition(speaker !== button && speaker.acceptsFirstMouse(for: nil))
-        let laptop = clip.hitTest(NSPoint(x: 11, y: 15)) as! NSButton
+        let laptop = clip.hitTest(column(15)) as! NSButton
         precondition(laptop !== speaker && laptop.image != nil && laptop.acceptsFirstMouse(for: nil))
         precondition(listener.macOnly && laptop.toolTip == "Turn off Mac only")
         laptop.performClick(nil)
@@ -94,9 +106,17 @@ import AppKit
         precondition(tab.frame == collapsed, "Leaving the waveform must close the drawer")
         tab.mouseEntered(with: enter)
         wait(0.2)
-        move(to: NSPoint(x: 11, y: 15))
+        move(to: column(15))
         wait(0.2)
         precondition(tab.frame == expanded, "Moving down to the speaker must keep the drawer open")
+        move(to: NSPoint(x: 11, y: tab.frame.height - 18))
+        wait(0.2)
+        precondition(tab.frame == expanded, "Moving left to the minimize button must keep the drawer open")
+        move(to: NSPoint(x: 11, y: 30))
+        wait(0.25)
+        precondition(tab.frame == collapsed, "The empty corner beside the speaker must close the drawer")
+        tab.mouseEntered(with: enter)
+        wait(0.2)
         precondition(speaker.toolTip == "Pause listening" && speaker.image != nil)
         let pauseIcon = speaker.image
         let listeningWaveform = image()
@@ -115,11 +135,11 @@ import AppKit
         wait(0.04)
         tab.mouseEntered(with: enter)
         wait(0.25)
-        precondition(clip.hitTest(NSPoint(x: 11, y: 45)) === speaker)
+        precondition(clip.hitTest(column(45)) === speaker)
         tab.mouseExited(with: exit)
         move(to: exit.locationInWindow)
         // Re-entering from the side during collapse must not reopen the speaker.
-        tab.mouseEntered(with: crossing(.mouseEntered, at: NSPoint(x: 11, y: 15)))
+        tab.mouseEntered(with: crossing(.mouseEntered, at: column(15)))
         precondition(NSCursor.current != .pointingHand)
         wait(0.2)
         precondition(image() == idle && tab.frame == collapsed)
@@ -130,13 +150,73 @@ import AppKit
         wait(0.04)
         tab.setShown(true)
         wait(0.35)
-        precondition(tab.isVisible && !tab.ignoresMouseEvents && button.frame.minX == 0 && tab.frame == collapsed)
+        precondition(tab.isVisible && !tab.ignoresMouseEvents && offset == 0 && tab.frame == collapsed)
+
+        // Minimize to a strip that takes only its own four points from the app below.
+        minimizer.performClick(nil)
+        precondition(strip.isHidden, "A covered minimize button must not respond")
+        tab.mouseEntered(with: enter)
+        wait(0.2)
+        minimizer.performClick(nil)
+        precondition(tab.ignoresMouseEvents && NSCursor.current != .pointingHand)
+        wait(0.3)
+        let sliver = tab.frame
+        precondition(sliver.size == NSSize(width: 4, height: 36))
+        precondition(sliver.maxX == collapsed.maxX && sliver.maxY == collapsed.maxY)
+        precondition(!strip.isHidden && button.isHiddenOrHasHiddenAncestor && !tab.hasShadow && !tab.ignoresMouseEvents)
+        precondition(clip.hitTest(NSPoint(x: 2, y: 18)) === strip && strip.acceptsFirstMouse(for: nil))
+        precondition(listener.listening && !app.isActive && !tab.isKeyWindow)
+        listener.macOnly = false
+        let mintStrip = image(of: strip)
+        listener.macOnly = true
+        let blueStrip = image(of: strip)
+        listener.stop()
+        let orangeStrip = image(of: strip)
+        precondition(Set([mintStrip, blueStrip, orangeStrip]).count == 3, "The strip must show the listening state")
+        listener.start()
+        precondition(image(of: strip) == blueStrip)
+        tab.mouseEntered(with: crossing(.mouseEntered, at: NSPoint(x: 2, y: 18)))
+        precondition(NSCursor.current == .pointingHand)
+        wait(0.25)
+        precondition(tab.frame.size == NSSize(width: 14, height: 36) && tab.frame.maxX == collapsed.maxX)
+        precondition(image(of: strip) != blueStrip)
+        tab.mouseExited(with: exit)
+        wait(0.25)
+        precondition(tab.frame == sliver && image(of: strip) == blueStrip && NSCursor.current != .pointingHand)
+        tab.setShown(false)
+        precondition(!tab.isVisible && tab.ignoresMouseEvents)
+        tab.setShown(true)
+        precondition(tab.isVisible && !tab.ignoresMouseEvents && tab.frame == sliver, "Switching apps must keep the tab minimized")
+        let relaunched = EdgeTab(window: window, listener: listener, defaults: defaults)
+        relaunched.setShown(true)
+        precondition(relaunched.frame == sliver, "Relaunching must keep the tab minimized")
+        relaunched.setShown(false)
+        tab.mouseEntered(with: crossing(.mouseEntered, at: NSPoint(x: 2, y: 18)))
+        strip.performClick(nil)
+        wait(0.35)
+        precondition(tab.frame == collapsed && offset == 0 && button.frame.size == collapsed.size && strip.isHidden)
+        precondition(tab.hasShadow && !button.isHiddenOrHasHiddenAncestor && image() == idle)
+        precondition(!defaults.bool(forKey: "edgeTabMinimized") && !window.isVisible && !app.isActive)
+        tab.mouseEntered(with: enter)
+        wait(0.2)
+        precondition(tab.frame == expanded && clip.hitTest(column(45)) === speaker)
+        // Losing the tab halfway through the slide must still end minimized.
+        minimizer.performClick(nil)
+        wait(0.04)
+        tab.setShown(false)
+        wait(0.3)
+        precondition(!tab.isVisible && !strip.isHidden)
+        tab.setShown(true)
+        precondition(tab.frame == sliver && !tab.ignoresMouseEvents)
+        strip.performClick(nil)
+        wait(0.35)
+        precondition(tab.frame == collapsed && offset == 0)
         button.performClick(nil)
         wait(0.35)
         precondition(window.isVisible && !tab.isVisible && tab.ignoresMouseEvents)
-        precondition(button.frame.minX == tab.frame.width)
+        precondition(offset == tab.frame.width)
         listener.stop()
         window.orderOut(nil)
-        print("PASS: tab geometry, hover drawer, pause/resume without focus, system hand cursor while inactive, rapid reversal and click to show listener")
+        print("PASS: tab geometry, hover drawer, pause/resume without focus, system hand cursor while inactive, rapid reversal, minimize and restore, and click to show listener")
     }
 }

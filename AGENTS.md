@@ -32,3 +32,10 @@ limited to docs or tests. Delegates leave it to the parent agent.
 
 Send any spoken summary after the restart. Quitting the app stops playback and
 turns automatic notifications off until it is open again.
+
+## Where the macOS app runs
+
+The app runs only on Viktor's work Mac (`sensory`), from the checkout at
+`~/Code/audio-notifications` on `main`. Push to `origin` on GitHub, then install
+with the steps above. The server on nixpi is deployed separately (see
+`README.md`) and is unaffected by changes under `apps/macos/`.

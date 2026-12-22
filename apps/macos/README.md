@@ -82,6 +82,13 @@ The laptop below the speaker turns blue when **Mac only** is on. The same switch
 appears next to Kokoro in the main window. The preference persists across launches.
 Click the waveform itself to bring the listener forward, including when
 minimized or hidden. The tab slides away when the app is active.
+
+Hovering also slides out a chevron on the left of the waveform. Click it to minimize
+the tab to a translucent 4 × 36 point strip, for example while watching a video. The
+strip is mint while listening, blue when **Mac only** is on and orange when paused.
+Hover over it to widen it, then click to restore the tab. The tab stays minimized
+across app switches and launches. Notifications keep playing.
+
 While hovered, the tab uses the private WindowServer connection property
 `SetsCursorInBackground` to show a pointing hand without taking focus. If a
 macOS update removes this option, the highlight and click still work.

@@ -8,17 +8,38 @@ import QuartzCore
     private let speaker: TabButton
     private let laptop: TabButton
     private let controls: NSView
+    private let minimizer: MinimizeButton
+    private let strip: StripButton
+    // Everything except the strip, so the whole tab slides as one.
+    private let body: NSView
     private let listener: Listener
+    private let defaults: UserDefaults
     private var observation: AnyCancellable?
     private var hovered = false
     private let listenerWindow: NSWindow
     private var showing = false
+    private var minimized: Bool {
+        didSet { defaults.set(minimized, forKey: Self.minimizedKey) }
+    }
 
-    init(window: NSWindow, listener: Listener) {
+    private static let minimizedKey = "edgeTabMinimized"
+    // How far the minimize button reaches out from the waveform, and under it.
+    private static let minimizerReach: CGFloat = 22
+    private static let minimizerOverlap: CGFloat = 10
+
+    init(window: NSWindow, listener: Listener, defaults: UserDefaults = .standard) {
         self.listener = listener
+        self.defaults = defaults
+        minimized = defaults.bool(forKey: Self.minimizedKey)
         let frame = NSRect(x: 0, y: 0, width: 22, height: 36)
         listenerWindow = window
-        button = WaveformButton(frame: frame.offsetBy(dx: frame.width, dy: 0))
+        button = WaveformButton(frame: frame)
+        body = NSView(frame: frame.offsetBy(dx: frame.width, dy: 0))
+        strip = StripButton(frame: NSRect(x: frame.width - StripButton.hoverWidth, y: 0,
+                                          width: StripButton.hoverWidth, height: frame.height))
+        let minimizerFrame = NSRect(x: -Self.minimizerReach, y: 0,
+                                    width: Self.minimizerReach + Self.minimizerOverlap, height: frame.height)
+        minimizer = MinimizeButton(frame: NSRect(origin: NSPoint(x: minimizerFrame.width, y: 0), size: minimizerFrame.size))
         let speakerFrame = NSRect(x: 0, y: 0, width: frame.width, height: 30)
         speaker = TabButton(frame: speakerFrame.offsetBy(dx: 0, dy: speakerFrame.height))
         laptop = TabButton(frame: speakerFrame)
@@ -42,21 +63,43 @@ import QuartzCore
         clip.wantsLayer = true
         clip.layer?.masksToBounds = true
         contentView = clip
-        button.autoresizingMask = [.minYMargin]
+        body.autoresizingMask = [.width, .height]
+        clip.addSubview(body)
+        strip.autoresizingMask = [.minXMargin]
+        strip.isHidden = true
+        clip.addSubview(strip)
+        button.autoresizingMask = [.minXMargin, .minYMargin]
         button.isBordered = false
         button.title = ""
         button.target = self
         button.action = #selector(showListener)
         button.toolTip = title
         button.setAccessibilityLabel(title)
-        clip.addSubview(button)
+
+        // Slides out from under the waveform's rounded left side.
+        let sideDrawer = NSView(frame: minimizerFrame)
+        sideDrawer.autoresizingMask = [.minXMargin, .minYMargin]
+        sideDrawer.wantsLayer = true
+        sideDrawer.layer?.masksToBounds = true
+        sideDrawer.addSubview(minimizer)
+        body.addSubview(sideDrawer)
+        body.addSubview(button)
+        for (control, label, action) in [(minimizer, "Minimize tab", #selector(minimizeTab)),
+                                         (strip, "Restore tab", #selector(restoreTab))] as [(NSButton, String, Selector)] {
+            control.isBordered = false
+            control.title = ""
+            control.target = self
+            control.action = action
+            control.toolTip = label
+            control.setAccessibilityLabel(label)
+        }
 
         // Reveal both controls from behind the waveform, never over it.
         let drawer = NSView(frame: NSRect(x: 0, y: 0, width: frame.width, height: 0))
-        drawer.autoresizingMask = [.height]
+        drawer.autoresizingMask = [.height, .minXMargin]
         drawer.wantsLayer = true
         drawer.layer?.masksToBounds = true
-        clip.addSubview(drawer)
+        body.addSubview(drawer)
         drawer.addSubview(controls)
         for control in [speaker, laptop] {
             control.contentTintColor = .white
@@ -79,6 +122,7 @@ import QuartzCore
             .sink { [weak self] listening, credentials, macOnly in
                 guard let self else { return }
                 let label = listening ? "Pause listening" : "Resume listening"
+                let paused = !listening && credentials != nil
                 self.speaker.image = NSImage(systemSymbolName: listening ? "speaker.slash.fill" : "speaker.wave.2.fill",
                                              accessibilityDescription: label)
                 self.speaker.toolTip = label
@@ -89,8 +133,10 @@ import QuartzCore
                 self.laptop.selected = macOnly
                 self.laptop.toolTip = action
                 self.laptop.setAccessibilityLabel(action)
-                self.button.paused = !listening && credentials != nil
+                self.button.paused = paused
+                self.strip.color = paused ? .systemOrange : macOnly && credentials != nil ? TabButton.blue : TabButton.mint
             }
+        showStripIfMinimized()
     }
 
     @objc private func toggleMacOnly() {
@@ -103,32 +149,111 @@ import QuartzCore
         listener.toggleListening()
     }
 
+    @objc private func minimizeTab() {
+        guard hovered, !minimized else { return }
+        clearHover()
+        button.setHovered(false)
+        minimized = true
+        // Nothing is clickable while the tab slides away.
+        ignoresMouseEvents = true
+        slideBody(to: frame.width, duration: 0.14, timing: .easeIn) { [weak self] in self?.showStripIfMinimized() }
+    }
+
+    @objc private func restoreTab() {
+        guard minimized, showing, !strip.isHidden else { return }
+        clearHover()
+        strip.setHovered(false)
+        minimized = false
+        strip.isHidden = true
+        body.isHidden = false
+        hasShadow = true
+        resize(to: button.frame.size)
+        body.setFrameOrigin(NSPoint(x: frame.width, y: 0))
+        slideBody(to: 0, duration: 0.18, timing: .easeOut) { [weak self] in self?.finishShowing() }
+    }
+
+    private func showStripIfMinimized() {
+        guard minimized, strip.isHidden else { return }
+        body.isHidden = true
+        strip.isHidden = false
+        // A shadow would be wider than the strip itself.
+        hasShadow = false
+        controls.setFrameOrigin(NSPoint(x: 0, y: controls.frame.height))
+        minimizer.setFrameOrigin(NSPoint(x: minimizer.frame.width, y: 0))
+        resize(to: stripSize(hovered: false))
+        ignoresMouseEvents = !showing
+    }
+
+    private func finishShowing() {
+        guard showing, !minimized else { return }
+        invalidateShadow()
+        invalidateCursorRects(for: button)
+    }
+
+    private func slideBody(to x: CGFloat, duration: TimeInterval, timing: CAMediaTimingFunctionName,
+                           completion: @escaping @MainActor () -> Void) {
+        let destination = NSPoint(x: x, y: 0)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            body.setFrameOrigin(destination)
+            completion()
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: timing)
+            body.animator().setFrameOrigin(destination)
+        } completionHandler: {
+            Task { @MainActor in completion() }
+        }
+    }
+
+    private func stripSize(hovered: Bool) -> NSSize {
+        NSSize(width: hovered ? StripButton.hoverWidth : StripButton.idleWidth, height: strip.frame.height)
+    }
+
+    /// Keeps the top right corner in place on the screen edge.
+    private func resize(to size: NSSize) {
+        guard frame.size != size else { return }
+        setFrame(NSRect(x: frame.maxX - size.width, y: frame.maxY - size.height,
+                        width: size.width, height: size.height), display: true)
+    }
+
     private func resizeDrawer(_ expanded: Bool) {
-        var rect = frame
-        let height = button.frame.height + (expanded ? controls.frame.height : 0)
-        guard rect.height != height else { return }
-        rect.origin.y = rect.maxY - height
-        rect.size.height = height
-        setFrame(rect, display: true)
+        var size = button.frame.size
+        if expanded {
+            size.width += Self.minimizerReach
+            size.height += controls.frame.height
+        }
+        resize(to: size)
+    }
+
+    private func clearHover() {
+        guard hovered else { return }
+        hovered = false
+        if NSCursor.current == .pointingHand { NSCursor.arrow.set() }
+        BackgroundCursor.setEnabled?(false)
     }
 
     private func setHovered(_ inside: Bool) {
         if inside {
-            guard showing else { return }
+            guard !ignoresMouseEvents else { return }
             if !hovered { BackgroundCursor.setEnabled?(true) }
             NSCursor.pointingHand.set()
-        } else if hovered {
-            if NSCursor.current == .pointingHand { NSCursor.arrow.set() }
-            BackgroundCursor.setEnabled?(false)
         }
         guard hovered != inside else { return }
-        hovered = inside
+        if inside { hovered = true } else { clearHover() }
+        if minimized {
+            hoverStrip(inside)
+            return
+        }
         button.setHovered(inside)
         guard speaker.isEnabled else { return }
         if inside { resizeDrawer(true) }
         let destination = NSPoint(x: 0, y: inside ? 0 : controls.frame.height)
+        let side = NSPoint(x: inside ? 0 : minimizer.frame.width, y: 0)
         if !showing || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             controls.setFrameOrigin(destination)
+            minimizer.setFrameOrigin(side)
             resizeDrawer(inside)
             return
         }
@@ -136,9 +261,10 @@ import QuartzCore
             context.duration = 0.15
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             controls.animator().setFrameOrigin(destination)
+            minimizer.animator().setFrameOrigin(side)
         } completionHandler: { [weak self] in
             Task { @MainActor in
-                guard let self, self.hovered == inside else { return }
+                guard let self, self.hovered == inside, !self.minimized else { return }
                 // Give the desktop its hit area back once the drawer has slid away.
                 if !inside { self.resizeDrawer(false) }
                 self.invalidateShadow()
@@ -146,12 +272,30 @@ import QuartzCore
         }
     }
 
+    private func hoverStrip(_ inside: Bool) {
+        if inside { resize(to: stripSize(hovered: true)) }
+        strip.setHovered(inside) { [weak self] in
+            guard let self, self.minimized, self.hovered == inside else { return }
+            self.resize(to: self.stripSize(hovered: inside))
+        }
+    }
+
     private func updateHover(with event: NSEvent) {
         // A panel can receive a final mouseMoved outside its tracking area after mouseExited.
-        // While the drawer slides away, only the waveform can reopen it.
-        let height = hovered ? frame.height : button.frame.height
-        let region = NSRect(x: 0, y: frame.height - height, width: frame.width, height: height)
-        setHovered(NSMouseInRect(event.locationInWindow, region, false))
+        // While a drawer slides away, only the waveform or the idle strip can reopen it.
+        let point = event.locationInWindow
+        if minimized {
+            let width = stripSize(hovered: hovered).width
+            setHovered(NSMouseInRect(point, NSRect(x: frame.width - width, y: 0, width: width, height: frame.height), false))
+            return
+        }
+        // The open tab is L-shaped. Its empty lower left corner belongs to the app below.
+        let size = button.frame.size
+        let left = frame.width - size.width
+        let row = NSRect(x: hovered ? 0 : left, y: frame.height - size.height,
+                         width: hovered ? frame.width : size.width, height: size.height)
+        let column = NSRect(x: left, y: 0, width: size.width, height: frame.height)
+        setHovered(NSMouseInRect(point, row, false) || (hovered && NSMouseInRect(point, column, false)))
     }
 
     override func mouseEntered(with event: NSEvent) { updateHover(with: event) }
@@ -182,29 +326,22 @@ import QuartzCore
         if !show {
             setHovered(false)
             // Focus can change while the drawer is already sliding closed.
-            resizeDrawer(false)
+            if !minimized { resizeDrawer(false) }
         }
-        let destination = NSPoint(x: show ? 0 : frame.width, y: 0)
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            button.setFrameOrigin(destination)
-            if !show { orderOut(nil) }
+        if minimized {
+            // Focus can change while the tab is still sliding into the strip.
+            showStripIfMinimized()
+            if !show {
+                resize(to: stripSize(hovered: false))
+                orderOut(nil)
+            }
             return
         }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = show ? 0.18 : 0.14
-            context.timingFunction = CAMediaTimingFunction(name: show ? .easeOut : .easeIn)
-            button.animator().setFrameOrigin(destination)
-        } completionHandler: { [weak self] in
-            Task { @MainActor in
-                // A quick focus change may already have reversed the slide.
-                guard let self, self.showing == show else { return }
-                if show {
-                    self.invalidateShadow()
-                    self.invalidateCursorRects(for: self.button)
-                } else {
-                    self.orderOut(nil)
-                }
-            }
+        slideBody(to: show ? 0 : frame.width, duration: show ? 0.18 : 0.14,
+                  timing: show ? .easeOut : .easeIn) { [weak self] in
+            // A quick focus change may already have reversed the slide.
+            guard let self, self.showing == show, !self.minimized else { return }
+            if show { self.finishShowing() } else { self.orderOut(nil) }
         }
     }
 }
@@ -231,6 +368,9 @@ import QuartzCore
 }
 
 private class TabButton: NSButton {
+    static let mint = NSColor(srgbRed: 0.38, green: 0.95, blue: 0.87, alpha: 1)
+    static let blue = NSColor(srgbRed: 0.32, green: 0.70, blue: 1, alpha: 1)
+    static let teal = NSColor(srgbRed: 0.025, green: 0.36, blue: 0.38, alpha: 1)
     var selected = false {
         didSet { needsDisplay = true }
     }
@@ -246,8 +386,7 @@ private class TabButton: NSButton {
         let shape = NSBezierPath(roundedRect: NSRect(x: 0.5, y: 0.5, width: bounds.width + 10,
                                                      height: bounds.height - 1), xRadius: 10, yRadius: 10)
         let idle = selected ? NSColor.systemBlue : NSColor(srgbRed: 0.05, green: 0.125, blue: 0.185, alpha: 0.94)
-        let active = NSColor(srgbRed: 0.025, green: 0.36, blue: 0.38, alpha: 1)
-        (idle.blended(withFraction: hoverAmount, of: active) ?? idle).setFill()
+        (idle.blended(withFraction: hoverAmount, of: Self.teal) ?? idle).setFill()
         shape.fill()
         NSColor.white.withAlphaComponent(0.22 + 0.34 * hoverAmount).setStroke()
         shape.stroke()
@@ -259,11 +398,28 @@ private class TabButton: NSButton {
     }
 }
 
-private final class WaveformButton: TabButton {
-    var paused = false {
-        didSet { needsDisplay = true }
+private func drawChevron(at center: NSPoint, pointing direction: CGFloat, alpha: CGFloat = 1) {
+    let chevron = NSBezierPath()
+    chevron.lineWidth = 1.8
+    chevron.lineCapStyle = .round
+    chevron.lineJoinStyle = .round
+    chevron.move(to: NSPoint(x: center.x - 2 * direction, y: center.y - 4))
+    chevron.line(to: NSPoint(x: center.x + 2 * direction, y: center.y))
+    chevron.line(to: NSPoint(x: center.x - 2 * direction, y: center.y + 4))
+    NSColor.white.withAlphaComponent(alpha).setStroke()
+    chevron.stroke()
+}
+
+private final class MinimizeButton: TabButton {
+    override func draw(_ dirtyRect: NSRect) {
+        drawTab(hoverAmount: isHighlighted ? 1 : 0)
+        // Center in the part that the waveform leaves visible.
+        drawChevron(at: NSPoint(x: 11.5, y: bounds.midY), pointing: 1)
     }
-    @objc dynamic private var hoverAmount: CGFloat = 0 {
+}
+
+private class HoverButton: TabButton {
+    @objc dynamic fileprivate var hoverAmount: CGFloat = 0 {
         didSet { needsDisplay = true }
     }
 
@@ -272,11 +428,43 @@ private final class WaveformButton: TabButton {
         return super.defaultAnimation(forKey: key)
     }
 
-    func setHovered(_ inside: Bool) {
+    func setHovered(_ inside: Bool, completion: (@MainActor () -> Void)? = nil) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
             animator().hoverAmount = inside ? 1 : 0
+        } completionHandler: {
+            Task { @MainActor in completion?() }
         }
+    }
+}
+
+/// The minimized tab: a translucent sliver that widens into a restore button.
+private final class StripButton: HoverButton {
+    static let idleWidth: CGFloat = 4
+    static let hoverWidth: CGFloat = 14
+    var color = TabButton.mint {
+        didSet { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let width = Self.idleWidth + (Self.hoverWidth - Self.idleWidth) * hoverAmount
+        let radius = 3 + 5 * hoverAmount
+        let shape = NSBezierPath(roundedRect: NSRect(x: bounds.maxX - width + 0.5, y: 0.5, width: width + 10,
+                                                     height: bounds.height - 1), xRadius: radius, yRadius: radius)
+        let idle = color.withAlphaComponent(0.55)
+        (idle.blended(withFraction: hoverAmount, of: Self.teal) ?? idle).setFill()
+        shape.fill()
+        // A dark outline keeps the idle strip visible over bright content.
+        let outline = NSColor(white: 0, alpha: 0.35)
+        (outline.blended(withFraction: hoverAmount, of: NSColor(white: 1, alpha: 0.56)) ?? outline).setStroke()
+        shape.stroke()
+        drawChevron(at: NSPoint(x: bounds.maxX - width / 2 + 0.5, y: bounds.midY), pointing: -1, alpha: hoverAmount)
+    }
+}
+
+private final class WaveformButton: HoverButton {
+    var paused = false {
+        didSet { needsDisplay = true }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -290,8 +478,7 @@ private final class WaveformButton: TabButton {
             wave.move(to: NSPoint(x: x, y: bounds.midY - halfHeight))
             wave.line(to: NSPoint(x: x, y: bounds.midY + halfHeight))
         }
-        let mint = NSColor(srgbRed: 0.38, green: 0.95, blue: 0.87, alpha: 1)
-        (paused ? NSColor.systemOrange : isHighlighted ? .white : mint).setStroke()
+        (paused ? NSColor.systemOrange : isHighlighted ? .white : Self.mint).setStroke()
         wave.stroke()
 
         if paused {
