@@ -98,6 +98,13 @@ Reduce Motion disables the slide.
 
 - **Pause listening / Resume listening** stops or resumes the listener. Command-Shift-P
   does the same. Every launch starts listening.
+- On macOS 14.2 or newer, when another app uses an audio input, new alerts
+  and replays wait and current speech pauses. Playback resumes about half a
+  second after the last input stops. An app that keeps its microphone open
+  can hold alerts even when muted. Expired alerts stay in history. If macOS
+  cannot resume a paused utterance, it starts again. Audio Notifications
+  reads Core Audio activity flags without accessing microphone samples.
+  This works independently of **Mute other apps while speaking**.
 - **Kokoro** enables the server voice; turn it off to use macOS speech directly.
 - The sliders button opens connection settings. **Cancel** or the close button
   returns to notifications without changing the pairing.

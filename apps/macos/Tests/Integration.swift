@@ -3,6 +3,7 @@ import Foundation
 @MainActor private final class FakeSpeech: SpeechOutput {
     var spoken: [String] = []
     var audioCount = 0
+    var paused = false
     var hold = false
     var failAudio = false
     var failSpeech = false
@@ -22,7 +23,9 @@ import Foundation
         if hold { try await withCheckedThrowingContinuation { pending = $0 } }
     }
     func release() { let done = pending; pending = nil; done?.resume() }
-    func stop() { let done = pending; pending = nil; done?.resume(throwing: CancellationError()) }
+    func pause() { paused = pending != nil }
+    func resume() { paused = false }
+    func stop() { paused = false; let done = pending; pending = nil; done?.resume(throwing: CancellationError()) }
 }
 
 @main struct Integration {
@@ -109,7 +112,23 @@ import Foundation
         let credentials = try await API().pair(url: url, code: code, name: "Mac integration test")
         let settings = UserDefaults(suiteName: "audio-macos-tests-\(UUID().uuidString)")!
         let speech = FakeSpeech()
-        var listener = Listener(credentials: credentials, output: speech, receiptDirectory: root, defaults: settings)
+        let processes: ArraySlice<UInt32> = [10, 20, 30]
+        var recording: Set<UInt32> = [10]
+        func externalInput() -> Bool {
+            MicrophoneActivity.hasExternalInput(processes, excluding: 10, isRecording: recording.contains)
+        }
+        assert(!externalInput())
+        recording.insert(20)
+        assert(externalInput())
+        recording.insert(30)
+        recording.remove(20)
+        assert(externalInput())
+        recording.removeAll()
+        assert(!externalInput())
+        print("PASS: ignore our own tap and wait for the last external input to stop")
+
+        var listener = Listener(credentials: credentials, output: speech, receiptDirectory: root, defaults: settings,
+                                isMicrophoneInUse: externalInput)
         listener.start()
         try await wait("initial connection") { listener.connection == "Listening" }
         func send(_ text: String, ttl: Int = 60) async throws -> String {
@@ -166,7 +185,8 @@ import Foundation
         listener.stop()
         _ = try await post("/test/requeue", ["id": paused, "deviceId": credentials.deviceId])
         let speechAfterRelaunch = FakeSpeech()
-        listener = Listener(credentials: credentials, output: speechAfterRelaunch, receiptDirectory: root, defaults: settings)
+        listener = Listener(credentials: credentials, output: speechAfterRelaunch, receiptDirectory: root, defaults: settings,
+                            isMicrophoneInUse: externalInput)
         listener.start()
         try await wait("durable receipt replay") { try await status(paused) == "spoken" }
         assert(speechAfterRelaunch.spoken.isEmpty && speechAfterRelaunch.audioCount == 0)
@@ -259,6 +279,54 @@ import Foundation
         try await wait("speaker restored") { try await status(back) == "spoken" }
         assert(speechAfterRelaunch.spoken.count == count + 1)
         print("PASS: live routing, lock, silent history, sleep, wake and unlock")
+
+        recording.insert(20)
+        speechAfterRelaunch.hold = true
+        let waiting = try await send("Wait for microphone")
+        try await wait("wait for microphone") { listener.active?.id == waiting && listener.activity.contains("Microphone in use") }
+        let queued = try await status(waiting)
+        assert(queued == "queued" && listener.messages.first?.id == waiting)
+        assert(speechAfterRelaunch.spoken.count == count + 1)
+        recording.remove(20)
+        try await wait("start after recording") { speechAfterRelaunch.pending != nil }
+        recording.insert(20)
+        try await wait("pause macOS voice") { speechAfterRelaunch.paused }
+        let midSpeech = try await status(waiting)
+        assert(midSpeech == "queued")
+        recording.insert(30)
+        recording.remove(20)
+        try await Task.sleep(for: .milliseconds(700))
+        assert(speechAfterRelaunch.paused)
+        recording.remove(30)
+        try await wait("resume macOS voice") { !speechAfterRelaunch.paused }
+        assert(speechAfterRelaunch.spoken.count == count + 2)
+        speechAfterRelaunch.release()
+        try await wait("receipt after recording") { try await status(waiting) == "spoken" }
+
+        listener.useKokoro = true
+        _ = try await post("/test/mode", ["mode": "valid"])
+        speechAfterRelaunch.failAudio = false
+        let audioBefore = speechAfterRelaunch.audioCount
+        let duringAudio = try await send("Pause Kokoro")
+        try await wait("start Kokoro") { speechAfterRelaunch.pending != nil }
+        recording.insert(20)
+        try await wait("pause Kokoro") { speechAfterRelaunch.paused }
+        recording.remove(20)
+        try await wait("resume Kokoro") { !speechAfterRelaunch.paused }
+        speechAfterRelaunch.release()
+        try await wait("Kokoro after recording") { try await status(duringAudio) == "spoken" }
+        assert(speechAfterRelaunch.audioCount == audioBefore + 1)
+
+        recording.insert(20)
+        let stale = try await send("Expire during recording", ttl: 1)
+        try await wait("expiry during recording") { try await status(stale) == "expired" }
+        assert(speechAfterRelaunch.audioCount == audioBefore + 1 && speechAfterRelaunch.spoken.count == count + 2)
+        listener.replay(recorded)
+        try await wait("replay waiting") { listener.activity.contains("Microphone in use") }
+        listener.stopReplay()
+        recording.remove(20)
+        assert(listener.replayID == nil && speechAfterRelaunch.pending == nil)
+        print("PASS: microphone use delays, pauses and resumes both voices, preserves receipts, skips expiry and allows replay cancellation")
         listener.stop()
         try await checkHistory(root)
 

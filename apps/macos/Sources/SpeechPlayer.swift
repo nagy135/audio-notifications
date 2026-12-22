@@ -4,6 +4,8 @@ import Foundation
 @MainActor protocol SpeechOutput: AnyObject {
     func playAudio(_ data: Data) async throws
     func speak(_ text: String) async throws
+    func pause()
+    func resume()
     func stop()
 }
 
@@ -12,6 +14,7 @@ import Foundation
     private let synthesizer = AVSpeechSynthesizer()
     private var utterance: AVSpeechUtterance?
     private var player: AVAudioPlayer?
+    private var paused = false
     private var continuation: CheckedContinuation<Void, Error>?
 
     init(mute: SpeechMute) {
@@ -47,6 +50,28 @@ import Foundation
         }
     }
 
+    func pause() {
+        guard continuation != nil else { return }
+        paused = true
+        player?.pause()
+        if utterance != nil && !synthesizer.pauseSpeaking(at: .immediate) {
+            // Speech may still be starting. Stop it and retry when the microphone is free.
+            stop()
+        }
+        mute.end()
+    }
+
+    func resume() {
+        guard paused else { return }
+        paused = false
+        mute.begin()
+        if let player {
+            if !player.play() { finish(.failure(ClientError.message("Could not resume Kokoro audio."))) }
+        } else if !synthesizer.continueSpeaking() {
+            stop()
+        }
+    }
+
     func stop() {
         let oldPlayer = player
         player = nil
@@ -58,6 +83,7 @@ import Foundation
 
     private func finish(_ result: Result<Void, Error>) {
         mute.end()
+        paused = false
         let pending = continuation
         continuation = nil
         player = nil
@@ -81,7 +107,7 @@ import Foundation
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         Task { @MainActor in
-            guard self.utterance === utterance else { return }
+            guard self.utterance === utterance, !self.paused else { return }
             self.mute.begin()
         }
     }

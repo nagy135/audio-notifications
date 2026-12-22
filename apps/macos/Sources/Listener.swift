@@ -5,7 +5,9 @@ import Foundation
     static let defaultURL = "https://nixpi.tail6650cb.ts.net:8444"
     @Published private(set) var credentials: Credentials?
     @Published private(set) var connection = "Not paired"
-    @Published private(set) var activity = ""
+    @Published private var playbackActivity = ""
+    @Published private var waitingForMicrophone = false
+    var activity: String { waitingForMicrophone ? "Paused · Microphone in use" : playbackActivity }
     @Published private(set) var messages = [HistoryMessage]()
     @Published private(set) var replayID: String?
     @Published private(set) var replayError = ""
@@ -41,6 +43,7 @@ import Foundation
     private let defaults: UserDefaults
     private let api = API()
     private let output: SpeechOutput
+    private let isMicrophoneInUse: @MainActor () async -> Bool
     private let receiptDirectory: URL?
     private var receipts: ReceiptStore?
     private var history: HistoryStore?
@@ -52,7 +55,9 @@ import Foundation
     @Published private(set) var active: IncomingMessage?
 
     init(credentials: Credentials? = nil, output: SpeechOutput? = nil,
-         receiptDirectory: URL? = nil, defaults: UserDefaults = .standard) {
+         receiptDirectory: URL? = nil, defaults: UserDefaults = .standard,
+         isMicrophoneInUse: @escaping @MainActor () async -> Bool = MicrophoneActivity.isInUse) {
+        self.isMicrophoneInUse = isMicrophoneInUse
         self.defaults = defaults
         mute = SpeechMute(defaults: defaults)
         self.output = output ?? SpeechPlayer(mute: mute)
@@ -222,38 +227,34 @@ import Foundation
         }
         stopReplay()
         active = message
-        watchdog = Task {
-            do { try await Task.sleep(nanoseconds: 150_000_000_000) } catch { return }
-            guard active?.id == message.id else { return }
-            output.stop()
-            playbackTask?.cancel()
-            await complete(message, status: "failed", error: "Speech timed out.")
-        }
+        watchPlayback(message)
         playbackTask = Task {
             do {
+                try Task.checkCancellation()
                 guard !message.expired else { await complete(message, status: "expired"); return }
                 var played = false
                 if useKokoro, let credentials {
-                    activity = "Preparing Kokoro…"
+                    playbackActivity = "Preparing Kokoro…"
                     do {
                         let audio = try await api.audio(message, credentials: credentials)
                         try Task.checkCancellation()
-                        guard !message.expired else { await complete(message, status: "expired"); return }
-                        activity = "Speaking · Kokoro"
-                        try await output.playAudio(audio)
+                        playbackActivity = "Speaking · Kokoro"
+                        try await play { try await output.playAudio(audio) }
                         try Task.checkCancellation()
                         if let cache { Task { await cache.save(audio, for: message.id) } }
                         lastPlayback = "Kokoro · Sarah"
                         played = true
+                    } catch is DeliveryExpired {
+                        await complete(message, status: "expired")
+                        return
                     } catch {
                         try Task.checkCancellation()
                     }
                 }
                 if !played {
                     try Task.checkCancellation()
-                    guard !message.expired else { await complete(message, status: "expired"); return }
-                    activity = "Speaking · macOS"
-                    try await output.speak(message.text)
+                    playbackActivity = "Speaking · macOS"
+                    try await play { try await output.speak(message.text) }
                     try Task.checkCancellation()
                     lastPlayback = useKokoro ? "macOS fallback" : "macOS"
                 }
@@ -262,9 +263,77 @@ import Foundation
             } catch {
                 // Quit/pause leaves the server delivery queued for the next launch.
                 guard !Task.isCancelled else { return }
+                if error is DeliveryExpired { await complete(message, status: "expired"); return }
                 await complete(message, status: "failed", error: "macOS speech failed.")
             }
         }
+    }
+
+    private struct DeliveryExpired: Error {}
+    private static let microphoneCheckInterval = Duration.milliseconds(80)
+
+    // Check again after downloads, cache reads and fallback. Never start a voice
+    // while waiting for the next watchdog tick.
+    private func play(_ start: () async throws -> Void) async throws {
+        while true {
+            let recording = waitingForMicrophone ? true : await isMicrophoneInUse()
+            try Task.checkCancellation()
+            if active?.expired == true { throw DeliveryExpired() }
+            if recording || waitingForMicrophone {
+                try await Task.sleep(for: Self.microphoneCheckInterval)
+                continue
+            }
+            do {
+                try await start()
+                return
+            } catch is CancellationError {
+                // A failed speech pause/resume stops the utterance. Only retry
+                // if the listener itself hasn't been stopped or replaced.
+                try Task.checkCancellation()
+            }
+        }
+    }
+
+    private func watchPlayback(_ message: IncomingMessage?) {
+        watchdog = Task {
+            var remaining = Duration.seconds(150)
+            var last = ContinuousClock.now
+            var lastInput: ContinuousClock.Instant?
+            while !Task.isCancelled {
+                let inputActive = await isMicrophoneInUse()
+                guard !Task.isCancelled else { return }
+                let now = ContinuousClock.now
+                if !waitingForMicrophone { remaining -= now - last }
+                last = now
+                // Bridge brief gaps during Bluetooth input reconnections.
+                if inputActive { lastInput = now }
+                let recording = lastInput.map { now - $0 < .milliseconds(500) } ?? false
+                let expired = (recording || waitingForMicrophone) && message?.expired == true
+                if expired || remaining <= .zero {
+                    if let message {
+                        playbackTask?.cancel()
+                        output.stop()
+                        if expired { await complete(message, status: "expired") }
+                        else { await complete(message, status: "failed", error: "Speech timed out.") }
+                    } else {
+                        stopReplay()
+                        replayError = "Replay timed out."
+                    }
+                    return
+                }
+                if recording != waitingForMicrophone {
+                    waitingForMicrophone = recording
+                    if recording { output.pause() } else { output.resume() }
+                }
+                do { try await Task.sleep(for: Self.microphoneCheckInterval) } catch { return }
+            }
+        }
+    }
+
+    private func stopWatching() {
+        watchdog?.cancel()
+        watchdog = nil
+        waitingForMicrophone = false
     }
 
     func toggleReplay(_ record: HistoryMessage) {
@@ -277,33 +346,28 @@ import Foundation
         stopReplay()
         replayError = ""
         replayID = record.id
-        watchdog = Task {
-            do { try await Task.sleep(nanoseconds: 150_000_000_000) } catch { return }
-            stopReplay()
-            replayError = "Replay timed out."
-        }
+        watchPlayback(nil)
         playbackTask = Task {
             defer {
                 if !Task.isCancelled {
-                    watchdog?.cancel()
-                    watchdog = nil
+                    stopWatching()
                     replayID = nil
-                    activity = ""
+                    playbackActivity = ""
                 }
             }
             do {
                 try Task.checkCancellation()
                 if useKokoro, let data = await cache?.audio(for: record.id) {
                     try Task.checkCancellation()
-                    activity = "Replaying · Kokoro"
+                    playbackActivity = "Replaying · Kokoro"
                     do {
-                        try await output.playAudio(data)
+                        try await play { try await output.playAudio(data) }
                         return
                     } catch { try Task.checkCancellation() }
                 }
                 try Task.checkCancellation()
-                activity = "Replaying · macOS"
-                try await output.speak(record.text)
+                playbackActivity = "Replaying · macOS"
+                try await play { try await output.speak(record.text) }
             } catch {
                 if !Task.isCancelled { replayError = "Could not replay this message." }
             }
@@ -327,9 +391,8 @@ import Foundation
             return
         }
         active = nil
-        activity = ""
-        watchdog?.cancel()
-        watchdog = nil
+        playbackActivity = ""
+        stopWatching()
         if status == "failed" { self.error = error ?? "Speech failed." }
         if let ws = socket {
             do { try await send(receipt, socket: ws) }
@@ -345,11 +408,10 @@ import Foundation
     private func cancelPlayback() {
         playbackTask?.cancel()
         playbackTask = nil
-        watchdog?.cancel()
-        watchdog = nil
+        stopWatching()
         active = nil
         replayID = nil
         output.stop()
-        activity = ""
+        playbackActivity = ""
     }
 }

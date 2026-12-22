@@ -44,6 +44,55 @@ import Foundation
     }
 }
 
+enum MicrophoneActivity {
+    // Core Audio includes background helpers and inputs other than the default mic.
+    // Read only activity flags, without opening a device or receiving samples.
+    static func isInUse() async -> Bool {
+        guard #available(macOS 14.2, *) else { return false }
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return false }
+        let stride = MemoryLayout<AudioObjectID>.stride
+        var processes = [AudioObjectID](repeating: 0, count: Int(size) / stride)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes) == noErr else { return false }
+        return hasExternalInput(processes.prefix(Int(size) / stride), excluding: audioProcess(for: getpid()),
+                                isRecording: isRunningInput)
+    }
+
+    // Our own "Mute other apps" tap can appear as an active input.
+    static func hasExternalInput(_ processes: ArraySlice<AudioObjectID>, excluding own: AudioObjectID?,
+                                 isRecording: (AudioObjectID) -> Bool) -> Bool {
+        processes.contains { $0 != own && isRecording($0) }
+    }
+
+    @available(macOS 14.2, *)
+    private static func isRunningInput(_ process: AudioObjectID) -> Bool {
+        var running: UInt32 = 0
+        var size = UInt32(MemoryLayout.size(ofValue: running))
+        var address = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyIsRunningInput,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        return AudioObjectGetPropertyData(process, &address, 0, nil, &size, &running) == noErr && running != 0
+    }
+}
+
+@available(macOS 14.2, *)
+private func audioProcess(for pid: pid_t) -> AudioObjectID? {
+    var pid = pid
+    var process = AudioObjectID(kAudioObjectUnknown)
+    var size = UInt32(MemoryLayout.size(ofValue: process))
+    var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
+                                             mScope: kAudioObjectPropertyScopeGlobal,
+                                             mElement: kAudioObjectPropertyElementMain)
+    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
+                                     UInt32(MemoryLayout.size(ofValue: pid)), &pid, &size, &process) == noErr,
+          process != kAudioObjectUnknown else { return nil }
+    return process
+}
+
 @available(macOS 14.2, *)
 private final class OtherAudioTap {
     private var tap = AudioObjectID(kAudioObjectUnknown)
@@ -52,15 +101,7 @@ private final class OtherAudioTap {
 
     func start() -> Bool {
         // Never tap everything if Core Audio can't identify our own playback process.
-        var pid = getpid()
-        var process = AudioObjectID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout.size(ofValue: process))
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
-                                                 mScope: kAudioObjectPropertyScopeGlobal,
-                                                 mElement: kAudioObjectPropertyElementMain)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
-                                         UInt32(MemoryLayout.size(ofValue: pid)), &pid, &size, &process) == noErr,
-              process != kAudioObjectUnknown else { return false }
+        guard let process = audioProcess(for: getpid()) else { return false }
 
         let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [process])
         description.name = "Audio Notifications"
