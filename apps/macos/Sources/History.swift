@@ -8,6 +8,14 @@ struct HistoryMessage: Identifiable {
     let threadId: String?
     let threadTitle: String?
 
+    var displayText: String {
+        guard let threadTitle, !threadTitle.isEmpty else { return text }
+        let prefix = "\(threadTitle) update,"
+        guard text.hasPrefix(prefix) else { return text }
+        let body = text.dropFirst(prefix.count).drop(while: { $0.isWhitespace })
+        return body.isEmpty ? text : String(body)
+    }
+
     init(_ message: IncomingMessage, at date: Date = Date()) {
         id = message.id
         receivedAt = date

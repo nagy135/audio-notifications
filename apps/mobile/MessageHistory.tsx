@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Listener, { type HistoryMessage } from './modules/audio-listener/src/AudioListenerModule';
-import { dateLabel, timeOf, timeline, type Day, type TimelineRow } from './history';
+import { dateLabel, displayText, timeOf, timeline, type Day, type TimelineRow } from './history';
 import Icon from './Icon';
 
 type Selection = Extract<TimelineRow, { kind: 'message' }>;
@@ -70,7 +70,7 @@ function Detail({ row, today, dismiss }: { row: Selection; today: number; dismis
           <Text style={s.meta}>{[exact, timeOf(message.receivedAt), age].filter(Boolean).join(' · ')}</Text>
           <ScrollView style={s.body}>
             <Text selectable style={s.full}>
-              {message.text}
+              {displayText(message)}
             </Text>
           </ScrollView>
           {!!error && (
@@ -190,7 +190,7 @@ function MessageHistory({ revision, today }: { revision: number; today: number }
           <View style={[s.dot, color]} />
         </View>
         <Text numberOfLines={2} style={s.preview}>
-          {message.text}
+          {displayText(message)}
         </Text>
       </Pressable>
     );

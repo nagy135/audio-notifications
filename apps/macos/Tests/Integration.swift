@@ -35,6 +35,18 @@ import Foundation
                                           threadId: thread, threadTitle: thread == nil ? nil : "Build")
             return HistoryMessage(message, at: calendar.date(byAdding: .day, value: -days, to: today)!)
         }
+        func notification(_ text: String, title: String? = "Build") -> HistoryMessage {
+            HistoryMessage(IncomingMessage(type: "message", id: "preview", text: text, expiresAt: 0,
+                                           threadId: title == nil ? nil : "first", threadTitle: title))
+        }
+        let item = notification("Build update,  Tests passed.")
+        assert(item.displayText == "Tests passed." && item.text == "Build update,  Tests passed.")
+        assert(notification(item.text, title: nil).displayText == item.text)
+        for text in ["Other update, Tests passed.", "Build again.", "New Build update, ready.", "Build update,"] {
+            assert(notification(text).displayText == text)
+        }
+        print("PASS: history hides only the matching spoken prefix and preserves replay text")
+
         let rows = [entry("4", "first", 0), entry("3", "second", 0), entry("2", "first", 0),
                     entry("1", nil, 0), entry("0", nil, 0), entry("y", "first", 1), entry("old", "first", 14)]
         func timeline(_ query: String) -> [HistoryDay] {

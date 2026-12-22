@@ -161,7 +161,7 @@ private struct MessageRow: View {
                     Text(message.receivedAt, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
                         .font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                         .frame(width: 41, alignment: .trailing).lineLimit(1)
-                    Text(message.text).font(.system(size: 14)).lineSpacing(2).lineLimit(2)
+                    Text(message.displayText).font(.system(size: 14)).lineSpacing(2).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.leading, 42).padding(.vertical, 9)
@@ -222,7 +222,7 @@ struct MessageDetail: View {
             Text(record.receivedAt.formatted(date: .complete, time: .standard)).foregroundStyle(.secondary)
             Divider()
             ScrollView {
-                Text(record.text).font(.system(size: 16)).lineSpacing(5)
+                Text(record.displayText).font(.system(size: 16)).lineSpacing(5)
                     .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
             }
             .frame(minHeight: 100, idealHeight: 240, maxHeight: 270)

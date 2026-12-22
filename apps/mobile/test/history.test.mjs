@@ -1,12 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dateLabel, dayOf, timeline } from '../history.ts';
+import { dateLabel, dayOf, displayText, timeline } from '../history.ts';
 
 const today = new Date(2026, 11, 15, 14).getTime();
 const earlier = new Date(2026, 11, 1, 14).getTime();
 function message(seq, threadId, receivedAt = today, text = 'Test') {
   return { seq, id: String(seq), threadId, threadTitle: threadId ? 'Build' : null, receivedAt, text };
 }
+
+test('display hides only the matching spoken prefix and keeps the original for replay', () => {
+  const item = message(1, 'first', today, 'Build update,  Tests passed.');
+  assert.equal(displayText(item), 'Tests passed.');
+  assert.equal(item.text, 'Build update,  Tests passed.');
+  assert.equal(displayText({ ...item, threadTitle: null }), item.text);
+  for (const text of ['Other update, Tests passed.', 'Build again.', 'New Build update, ready.', 'Build update,']) {
+    assert.equal(displayText({ ...item, text }), text);
+  }
+});
 
 const sample = [message(4, 'first'), message(3, 'second'), message(2, 'first'), message(1, 'first', earlier)];
 const ids = (section) => section.data.filter((row) => row.kind === 'message').map((row) => row.message.seq);

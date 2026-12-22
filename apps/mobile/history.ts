@@ -4,6 +4,12 @@ const colors = ['#b7f36b', '#86c5ff', '#beaff6', '#83d5c6', '#efbd83', '#f7a9c5'
 const dateFormat = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
+export function displayText({ text, threadTitle }: HistoryMessage) {
+  if (!threadTitle) return text;
+  const prefix = `${threadTitle} update,`;
+  return text.startsWith(prefix) ? text.slice(prefix.length).trimStart() || text : text;
+}
+
 export function timeOf(at: number) {
   return clock.format(at);
 }
