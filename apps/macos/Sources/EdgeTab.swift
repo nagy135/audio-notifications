@@ -34,7 +34,7 @@ import QuartzCore
         let frame = NSRect(x: 0, y: 0, width: 22, height: 36)
         listenerWindow = window
         button = WaveformButton(frame: frame)
-        body = NSView(frame: frame.offsetBy(dx: frame.width, dy: 0))
+        body = NSView(frame: frame)
         strip = StripButton(frame: NSRect(x: frame.width - StripButton.hoverWidth, y: 0,
                                           width: StripButton.hoverWidth, height: frame.height))
         let minimizerFrame = NSRect(x: -Self.minimizerReach, y: 0,
@@ -64,9 +64,13 @@ import QuartzCore
         clip.layer?.masksToBounds = true
         contentView = clip
         body.autoresizingMask = [.width, .height]
+        for view in [body, controls, minimizer] { view.wantsLayer = true }
+        body.isHidden = true
         clip.addSubview(body)
-        strip.autoresizingMask = [.minXMargin]
+        strip.autoresizingMask = [.minXMargin, .minYMargin]
         strip.isHidden = true
+        // Animations start from the last value on screen, so keep the hidden strip clear.
+        strip.alphaValue = 0
         clip.addSubview(strip)
         button.autoresizingMask = [.minXMargin, .minYMargin]
         button.isBordered = false
@@ -152,63 +156,105 @@ import QuartzCore
     @objc private func minimizeTab() {
         guard hovered, !minimized else { return }
         clearHover()
-        button.setHovered(false)
+        strip.setHovered(false)
         minimized = true
         // Nothing is clickable while the tab slides away.
         ignoresMouseEvents = true
-        slideBody(to: frame.width, duration: 0.14, timing: .easeIn) { [weak self] in self?.showStripIfMinimized() }
+        // Slide the open tab behind the screen edge until only its corner is left.
+        slideBody(from: 0, to: frame.width - StripButton.idleWidth, duration: 0.4, timing: .easeInEaseOut) { [weak self] in
+            self?.replaceCornerWithStrip()
+        }
+    }
+
+    private func replaceCornerWithStrip() {
+        guard minimized, !body.isHidden else { return }
+        strip.isHidden = false
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
+            strip.animator().alphaValue = 1
+            body.animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            Task { @MainActor in self?.showStripIfMinimized() }
+        }
     }
 
     @objc private func restoreTab() {
-        guard minimized, showing, !strip.isHidden else { return }
+        guard minimized, showing, body.isHidden else { return }
         clearHover()
-        strip.setHovered(false)
         minimized = false
-        strip.isHidden = true
-        body.isHidden = false
-        hasShadow = true
+        let start = button.frame.width - frame.width
         resize(to: button.frame.size)
-        body.setFrameOrigin(NSPoint(x: frame.width, y: 0))
-        slideBody(to: 0, duration: 0.18, timing: .easeOut) { [weak self] in self?.finishShowing() }
+        body.isHidden = false
+        // The waveform comes back out from behind the edge while the strip fades.
+        slideBody(from: start, to: 0, duration: 0.28, timing: .easeOut) { [weak self] in self?.finishShowing() }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
+            strip.animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.minimized else { return }
+                self.strip.isHidden = true
+                self.strip.setHovered(false)
+            }
+        }
     }
 
     private func showStripIfMinimized() {
-        guard minimized, strip.isHidden else { return }
-        body.isHidden = true
+        guard minimized, !body.isHidden || strip.isHidden else { return }
+        hideBody()
+        strip.alphaValue = 1
         strip.isHidden = false
         // A shadow would be wider than the strip itself.
         hasShadow = false
-        controls.setFrameOrigin(NSPoint(x: 0, y: controls.frame.height))
-        minimizer.setFrameOrigin(NSPoint(x: minimizer.frame.width, y: 0))
-        resize(to: stripSize(hovered: false))
+        placeDrawer(open: false)
+        button.setHovered(false)
+        resizeStrip(hovered: false)
         ignoresMouseEvents = !showing
     }
 
     private func finishShowing() {
         guard showing, !minimized else { return }
+        hasShadow = true
         invalidateShadow()
         invalidateCursorRects(for: button)
     }
 
-    private func slideBody(to x: CGFloat, duration: TimeInterval, timing: CAMediaTimingFunctionName,
-                           completion: @escaping @MainActor () -> Void) {
-        let destination = NSPoint(x: x, y: 0)
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            body.setFrameOrigin(destination)
+    private func hideBody() {
+        body.isHidden = true
+        body.alphaValue = 1
+        body.layer?.removeAllAnimations()
+    }
+
+    private func slideBody(from start: CGFloat, to end: CGFloat, duration: TimeInterval,
+                           timing: CAMediaTimingFunctionName, completion: @escaping @MainActor () -> Void) {
+        // A static window shadow would outline the tab's old position.
+        hasShadow = false
+        slide(body, "x", from: start, to: end, duration: duration, timing: timing, completion: completion)
+    }
+
+    /// Moves only the drawn layer. AppKit stops drawing the parts of a view whose frame leaves the
+    /// visible area, so animating the frame would blank the buttons before they slide away.
+    private func slide(_ view: NSView, _ axis: String, from start: CGFloat, to end: CGFloat, duration: TimeInterval,
+                       timing: CAMediaTimingFunctionName, completion: @escaping @MainActor () -> Void = {}) {
+        guard let layer = view.layer, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             completion()
             return
         }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration
-            context.timingFunction = CAMediaTimingFunction(name: timing)
-            body.animator().setFrameOrigin(destination)
-        } completionHandler: {
-            Task { @MainActor in completion() }
-        }
-    }
-
-    private func stripSize(hovered: Bool) -> NSSize {
-        NSSize(width: hovered ? StripButton.hoverWidth : StripButton.idleWidth, height: strip.frame.height)
+        let key = "transform.translation." + axis
+        let slide = CABasicAnimation(keyPath: key)
+        // Reverse from wherever an unfinished slide has got to.
+        slide.fromValue = layer.animation(forKey: key) == nil
+            ? start : layer.presentation()?.value(forKeyPath: key) ?? start
+        slide.toValue = end
+        slide.duration = duration
+        slide.timingFunction = CAMediaTimingFunction(name: timing)
+        // Hold an offset end position until the completion hides the view.
+        slide.fillMode = .forwards
+        slide.isRemovedOnCompletion = end == 0
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { Task { @MainActor in completion() } }
+        layer.add(slide, forKey: key)
+        CATransaction.commit()
     }
 
     /// Keeps the top right corner in place on the screen edge.
@@ -218,6 +264,11 @@ import QuartzCore
                         width: size.width, height: size.height), display: true)
     }
 
+    private func resizeStrip(hovered: Bool) {
+        let width = hovered ? StripButton.hoverWidth : StripButton.idleWidth
+        resize(to: NSSize(width: width, height: strip.frame.height))
+    }
+
     private func resizeDrawer(_ expanded: Bool) {
         var size = button.frame.size
         if expanded {
@@ -225,6 +276,19 @@ import QuartzCore
             size.height += controls.frame.height
         }
         resize(to: size)
+    }
+
+    private func placeDrawer(open: Bool) {
+        controls.setFrameOrigin(NSPoint(x: 0, y: open ? 0 : controls.frame.height))
+        minimizer.setFrameOrigin(NSPoint(x: open ? 0 : minimizer.frame.width, y: 0))
+        if !open {
+            for view in [controls, minimizer] { view.layer?.removeAllAnimations() }
+        }
+    }
+
+    private func closeDrawer() {
+        placeDrawer(open: false)
+        resizeDrawer(false)
     }
 
     private func clearHover() {
@@ -248,35 +312,26 @@ import QuartzCore
         }
         button.setHovered(inside)
         guard speaker.isEnabled else { return }
-        if inside { resizeDrawer(true) }
-        let destination = NSPoint(x: 0, y: inside ? 0 : controls.frame.height)
-        let side = NSPoint(x: inside ? 0 : minimizer.frame.width, y: 0)
-        if !showing || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            controls.setFrameOrigin(destination)
-            minimizer.setFrameOrigin(side)
-            resizeDrawer(inside)
-            return
+        if inside {
+            resizeDrawer(true)
+            placeDrawer(open: true)
         }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            controls.animator().setFrameOrigin(destination)
-            minimizer.animator().setFrameOrigin(side)
-        } completionHandler: { [weak self] in
-            Task { @MainActor in
-                guard let self, self.hovered == inside, !self.minimized else { return }
-                // Give the desktop its hit area back once the drawer has slid away.
-                if !inside { self.resizeDrawer(false) }
-                self.invalidateShadow()
-            }
+        // The buttons stay in place until they have slid back behind the waveform.
+        let height = controls.frame.height, width = minimizer.frame.width
+        slide(controls, "y", from: inside ? height : 0, to: inside ? 0 : height, duration: 0.15, timing: .easeOut)
+        slide(minimizer, "x", from: inside ? width : 0, to: inside ? 0 : width, duration: 0.15, timing: .easeOut) { [weak self] in
+            guard let self, self.showing, self.hovered == inside, !self.minimized else { return }
+            // Give the desktop its hit area back once the drawer has slid away.
+            if !inside { self.closeDrawer() }
+            self.invalidateShadow()
         }
     }
 
     private func hoverStrip(_ inside: Bool) {
-        if inside { resize(to: stripSize(hovered: true)) }
+        if inside { resizeStrip(hovered: true) }
         strip.setHovered(inside) { [weak self] in
             guard let self, self.minimized, self.hovered == inside else { return }
-            self.resize(to: self.stripSize(hovered: inside))
+            self.resizeStrip(hovered: inside)
         }
     }
 
@@ -285,7 +340,7 @@ import QuartzCore
         // While a drawer slides away, only the waveform or the idle strip can reopen it.
         let point = event.locationInWindow
         if minimized {
-            let width = stripSize(hovered: hovered).width
+            let width = hovered ? StripButton.hoverWidth : StripButton.idleWidth
             setHovered(NSMouseInRect(point, NSRect(x: frame.width - width, y: 0, width: width, height: frame.height), false))
             return
         }
@@ -324,24 +379,33 @@ import QuartzCore
         showing = show
         ignoresMouseEvents = !show
         if !show {
-            setHovered(false)
-            // Focus can change while the drawer is already sliding closed.
-            if !minimized { resizeDrawer(false) }
+            clearHover()
+            button.setHovered(false)
+            strip.setHovered(false)
         }
         if minimized {
             // Focus can change while the tab is still sliding into the strip.
             showStripIfMinimized()
             if !show {
-                resize(to: stripSize(hovered: false))
+                resizeStrip(hovered: false)
                 orderOut(nil)
             }
             return
         }
-        slideBody(to: show ? 0 : frame.width, duration: show ? 0.18 : 0.14,
+        // Leave with the drawer still open, but always come back closed.
+        if show { closeDrawer() }
+        body.isHidden = false
+        slideBody(from: show ? frame.width : 0, to: show ? 0 : frame.width, duration: show ? 0.18 : 0.14,
                   timing: show ? .easeOut : .easeIn) { [weak self] in
             // A quick focus change may already have reversed the slide.
             guard let self, self.showing == show, !self.minimized else { return }
-            if show { self.finishShowing() } else { self.orderOut(nil) }
+            if show {
+                self.finishShowing()
+            } else {
+                self.orderOut(nil)
+                self.hideBody()
+                self.closeDrawer()
+            }
         }
     }
 }

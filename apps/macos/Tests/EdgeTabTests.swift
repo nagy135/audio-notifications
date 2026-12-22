@@ -23,7 +23,7 @@ import AppKit
         let button = find("Show Audio Notifications", in: tab.contentView!)!
         let minimizer = find("Minimize tab", in: tab.contentView!)!
         let strip = find("Restore tab", in: tab.contentView!)!
-        /// The waveform's left edge within the panel. It equals the panel width when hidden.
+        /// The waveform's left edge within the panel.
         var offset: CGFloat { button.convert(button.bounds, to: nil).minX }
         /// A point on the waveform's column, whichever way the panel has grown.
         func column(_ y: CGFloat) -> NSPoint { NSPoint(x: tab.frame.width - 11, y: y) }
@@ -75,6 +75,19 @@ import AppKit
         try! listener.configure(Credentials(url: "http://127.0.0.1:1", deviceId: UUID().uuidString, token: "test"))
         listener.start()
         wait(0.2)
+        // Read what WindowServer shows. View geometry and layers can claim that a button is
+        // visible after AppKit has stopped drawing it. Capturing our own window needs no permission.
+        typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        let capture = unsafeBitCast(dlsym(dlopen(nil, RTLD_LAZY), "CGWindowListCreateImage")!, to: Capture.self)
+        /// Width in points of the opaque part of one row of the panel.
+        func drawnWidth(fromTop y: CGFloat) -> CGFloat {
+            let row = CGRect(x: tab.frame.minX, y: NSScreen.screens.first!.frame.maxY - tab.frame.maxY + y,
+                             width: tab.frame.width, height: 1)
+            guard let shot = capture(row, 8, UInt32(tab.windowNumber), 0)?.takeRetainedValue() else { return 0 }
+            let bitmap = NSBitmapImageRep(cgImage: shot)
+            let opaque = (0..<bitmap.pixelsWide).filter { bitmap.colorAt(x: $0, y: 0)!.alphaComponent > 0.8 }.count
+            return CGFloat(opaque) * tab.frame.width / CGFloat(bitmap.pixelsWide)
+        }
         let idle = image()
         tab.mouseEntered(with: enter)
         // Check immediately, before real pointer movement in the foreground
@@ -102,6 +115,10 @@ import AppKit
         let outsideWaveform = NSPoint(x: -1, y: expanded.height - 18)
         tab.mouseExited(with: crossing(.mouseExited, at: outsideWaveform))
         move(to: outsideWaveform)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            wait(0.03)
+            precondition(drawnWidth(fromTop: 45) > 20, "The buttons must slide back behind the waveform")
+        }
         wait(0.25)
         precondition(tab.frame == collapsed, "Leaving the waveform must close the drawer")
         tab.mouseEntered(with: enter)
@@ -159,7 +176,14 @@ import AppKit
         wait(0.2)
         minimizer.performClick(nil)
         precondition(tab.ignoresMouseEvents && NSCursor.current != .pointingHand)
-        wait(0.3)
+        let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animated {
+            wait(0.12)
+            precondition(tab.frame == expanded && !button.isHiddenOrHasHiddenAncestor)
+            precondition(drawnWidth(fromTop: 18) > 26 && drawnWidth(fromTop: 81) > 10,
+                         "The whole tab, not just its corner, must slide away")
+        }
+        wait(0.6)
         let sliver = tab.frame
         precondition(sliver.size == NSSize(width: 4, height: 36))
         precondition(sliver.maxX == collapsed.maxX && sliver.maxY == collapsed.maxY)
@@ -192,7 +216,12 @@ import AppKit
         precondition(relaunched.frame == sliver, "Relaunching must keep the tab minimized")
         relaunched.setShown(false)
         tab.mouseEntered(with: crossing(.mouseEntered, at: NSPoint(x: 2, y: 18)))
+        wait(0.2)
         strip.performClick(nil)
+        if animated {
+            wait(0.08)
+            precondition((6..<28).contains(drawnWidth(fromTop: 18)), "Restoring must slide the waveform back out")
+        }
         wait(0.35)
         precondition(tab.frame == collapsed && offset == 0 && button.frame.size == collapsed.size && strip.isHidden)
         precondition(tab.hasShadow && !button.isHiddenOrHasHiddenAncestor && image() == idle)
@@ -204,7 +233,7 @@ import AppKit
         minimizer.performClick(nil)
         wait(0.04)
         tab.setShown(false)
-        wait(0.3)
+        wait(0.4)
         precondition(!tab.isVisible && !strip.isHidden)
         tab.setShown(true)
         precondition(tab.frame == sliver && !tab.ignoresMouseEvents)
@@ -214,7 +243,7 @@ import AppKit
         button.performClick(nil)
         wait(0.35)
         precondition(window.isVisible && !tab.isVisible && tab.ignoresMouseEvents)
-        precondition(offset == tab.frame.width)
+        precondition(button.isHiddenOrHasHiddenAncestor)
         listener.stop()
         window.orderOut(nil)
         print("PASS: tab geometry, hover drawer, pause/resume without focus, system hand cursor while inactive, rapid reversal, minimize and restore, and click to show listener")
