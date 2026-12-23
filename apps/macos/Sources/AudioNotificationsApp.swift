@@ -162,6 +162,7 @@ private struct PairingView: View {
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let marker = NotificationMarker()
+    private var controlSocket: ControlSocket?
     private var edgeTab: EdgeTab?
     private var listener: Listener!
     private var window: NSWindow!
@@ -196,12 +197,42 @@ private struct PairingView: View {
         window.center()
         window.setFrameAutosaveName("AudioNotificationsWindow")
         edgeTab = EdgeTab(window: window, listener: listener)
-        edgeTab?.showListener()
+        if CommandLine.arguments.contains("--background") {
+            NSApp.hide(nil)
+            edgeTab?.updateVisibility()
+        } else {
+            edgeTab?.showListener()
+        }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(willSleep),
                                                           name: NSWorkspace.willSleepNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wokeUp),
                                                           name: NSWorkspace.didWakeNotification, object: nil)
         listener.start()
+        do {
+            controlSocket = try ControlSocket(directory: ControlSocket.directory, handle: { [weak self] args in
+                guard let self else { throw ClientError.message("App is quitting.") }
+                return try self.control(args)
+            }, quit: { NSApp.terminate(nil) })
+        } catch {
+            NSLog("Could not start command interface: %@", error.localizedDescription)
+        }
+    }
+
+    private func control(_ args: [String]) throws -> [String: Any] {
+        var command = ["status"]
+        switch args {
+        case ["show"]: edgeTab?.showListener()
+        case ["hide"]: NSApp.hide(nil)
+        case ["edge-tab", "minimize"], ["edge-tab", "restore"]:
+            edgeTab?.setMinimized(args[1] == "minimize")
+        default: command = args
+        }
+        var result = try listener.control(command)
+        if command.first != "history" {
+            result["edgeTabMinimized"] = edgeTab?.minimized
+            result["windowVisible"] = window.isVisible && !window.isMiniaturized && !NSApp.isHidden
+        }
+        return result
     }
 
     @objc private func screenLocked() { listener.locked = true }
@@ -260,6 +291,7 @@ private struct PairingView: View {
     func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
 
     func applicationWillTerminate(_ notification: Notification) {
+        controlSocket = nil
         marker.stop()
         listener?.stop()
     }
@@ -267,6 +299,7 @@ private struct PairingView: View {
 
 @main struct AudioNotificationsApp {
     @MainActor static func main() {
+        if let args = ControlCLI.arguments { ControlCLI.run(args) }
         if CommandLine.arguments.contains("--pair-stdin") {
             // Local provisioning helper: a one-use code arrives on stdin, never in argv.
             let data = FileHandle.standardInput.readDataToEndOfFile()

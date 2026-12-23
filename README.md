@@ -63,7 +63,8 @@ The initial Kokoro collection supports English. For other languages, turn off Ko
 For the Mac app, run `apps/macos/scripts/setup-signing.sh` once per Mac. Build with `npm run build:macos`, then open
 `apps/macos/build/Audio Notifications.app`. Enter a one-use pairing code on first
 launch, or use `python3 apps/macos/scripts/pair.py` with the existing local producer
-config before opening it. Future launches listen automatically. See
+config before opening it. Future launches listen automatically. The same executable
+provides [command-line control](apps/macos/README.md#command-line) locally or over SSH. See
 [the macOS README](apps/macos/README.md) for controls, installation, and
 `npm run test:macos`. The Mac and phone have separate device credentials; broadcasts
 reach both, while `deviceId` selects one.

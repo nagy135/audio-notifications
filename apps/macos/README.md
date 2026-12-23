@@ -67,6 +67,76 @@ lost, a new identity will need fresh approval.
 Run `apps/macos/scripts/test-signing.sh` to test two different signed binaries
 against a temporary Keychain item. It leaves the actual pairing untouched.
 
+## Command line
+
+The GUI and CLI ship in the same signed executable. Install the app in
+`/Applications` and run the executable with `--cli` to try it immediately.
+
+```sh
+app="/Applications/Audio Notifications.app/Contents/MacOS/AudioNotifications"
+"$app" --cli status
+```
+
+For the short command, link that executable once into a writable directory on
+your PATH. On this Mac the directory is `/opt/homebrew/bin`. Replacing the app
+at the same location updates both interfaces.
+
+```sh
+ln -s "$app" /opt/homebrew/bin/audio-notifications
+audio-notifications --help
+```
+
+| Command after `audio-notifications` | Effect |
+| --- | --- |
+| `status` (default) | Read the running app or the saved switches if stopped |
+| `start` / `quit` | Launch in the background or quit and wait for exit |
+| `pause` / `resume` | Stop or restart listening for this session |
+| `mac-only on` / `mac-only off` | Choose Mac alone or both devices while unlocked |
+| `kokoro on` / `kokoro off` | Choose the voice for subsequent playback |
+| `mute-others on` / `mute-others off` | Control other apps' audio during speech |
+| `edge-tab minimize` / `edge-tab restore` | Switch between the strip and the waveform |
+| `show` / `hide` | Show or hide the main window |
+| `history 5` | Read the five newest messages. Default 10, maximum 100 |
+| `replay latest` / `replay ID` / `stop-replay` | Play or stop a saved message |
+
+Commands print JSON on success. Errors go to stderr with a nonzero exit code.
+Only `start` opens a closed app. The three switches and the edge tab can also
+be set while closed. Pause ends on the next launch. `listening` means the
+listener is enabled, while `connected` means the server has confirmed the
+connection. `mode` reports the local routing choice when connected.
+`muteOthers` is the preference and `mutingOthers` is the active audio tap.
+`automaticNotifications` reports the app marker. A conversation may override it.
+
+For remote use, run the same command through an existing SSH login as the
+Mac user. For example, with `sensory` configured as your SSH host, run
+`ssh sensory /opt/homebrew/bin/audio-notifications status`. Launching the GUI
+requires a Mac desktop login. The command interface works with nixpi offline.
+
+### How a command reaches the window
+
+1. [The app entry point](Sources/AudioNotificationsApp.swift) checks
+   [the command line](Sources/ControlCLI.swift) before starting AppKit.
+   The name `audio-notifications` or the explicit flag `--cli` selects CLI
+   mode. The same executable can run once as the GUI and again as a short-lived
+   client. Each process has its own memory.
+2. The GUI creates a [Unix domain socket](Sources/ControlSocket.swift) at
+   `~/.cache/audio-notifications/control.sock`. The path is a local address.
+   The directory is private to the user, and both ends verify the peer's user
+   ID. Any process running as that user can control playback and request
+   history. There is no network port or Accessibility permission involved.
+3. For `audio-notifications mac-only on`, the client connects, sends
+   `["mac-only","on"]` as JSON and closes its writing half of the connection.
+   That tells the GUI the request is complete while leaving the reply path open.
+4. The GUI reads the request on a background queue. On the main actor,
+   [the command handler](Sources/Control.swift) sets the same
+   [`Listener.macOnly` property](Sources/Listener.swift) as the window switch.
+   SwiftUI observes the change, and the property's `didSet` saves the preference
+   and publishes the new routing mode when connected.
+5. The GUI returns a snapshot over the socket. The client prints it and exits.
+   To see the shared state, open the window, run `audio-notifications status`,
+   change a switch in the window, and run the command again. The PID stays
+   the same. Changing the switch back from the CLI updates the window too.
+
 ## Automatic agent notifications
 
 Opening Audio Notifications creates `~/.cache/audio-notify-toggle-enabled`. Quitting

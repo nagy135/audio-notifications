@@ -25,7 +25,7 @@ import Foundation
     var locked = false {
         didSet { if locked != oldValue { publishMode() } }
     }
-    private var mode: String { locked ? "away" : macOnly ? "mac-only" : "both" }
+    var mode: String { locked ? "away" : macOnly ? "mac-only" : "both" }
 
     private func publishMode() {
         guard let ws = socket, connection == "Listening" else { return }
@@ -110,6 +110,7 @@ import Foundation
     func start() {
         guard credentials != nil, !listening else { return }
         listening = true
+        connection = "Connecting…"
         error = ""
         networkTask = Task { await connectLoop() }
     }

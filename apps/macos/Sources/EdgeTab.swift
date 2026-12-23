@@ -18,7 +18,7 @@ import QuartzCore
     private var hovered = false
     private let listenerWindow: NSWindow
     private var showing = false
-    private var minimized: Bool {
+    private(set) var minimized: Bool {
         didSet { defaults.set(minimized, forKey: Self.minimizedKey) }
     }
 
@@ -152,6 +152,27 @@ import QuartzCore
     @objc private func toggleListening() {
         guard hovered else { return }
         listener.toggleListening()
+    }
+
+    // A command can arrive with the app in front or mid-animation. Settle
+    // immediately without requiring a hover or activating the window.
+    func setMinimized(_ value: Bool) {
+        guard minimized != value else { return }
+        clearHover()
+        minimized = value
+        strip.setHovered(false)
+        button.setHovered(false)
+        if value {
+            showStripIfMinimized()
+        } else {
+            strip.isHidden = true
+            strip.alphaValue = 0
+            hideBody()
+            closeDrawer()
+            body.isHidden = !showing
+            ignoresMouseEvents = !showing
+            finishShowing()
+        }
     }
 
     @objc private func minimizeTab() {

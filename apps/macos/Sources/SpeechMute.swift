@@ -10,6 +10,7 @@ import Foundation
 
     private let defaults: UserDefaults
     private var releaseMute: (() -> Void)?
+    var active: Bool { releaseMute != nil }
     @Published private(set) var warning = ""
     @Published var enabled: Bool {
         didSet {

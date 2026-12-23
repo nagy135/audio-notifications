@@ -30,6 +30,24 @@ import SQLite3
 }
 
 @main struct Integration {
+    @MainActor static func checkControl(_ listener: Listener, root: URL) async throws {
+        let directory = root.appendingPathComponent(".cache/audio-notifications")
+        let server = try ControlSocket(directory: directory, handle: listener.control,
+                                       quit: { fatalError("Unexpected quit") })
+        defer { withExtendedLifetime(server) {} }
+        let other = try? ControlSocket(directory: directory, handle: listener.control, quit: {})
+        precondition(other == nil)
+        let test = Process()
+        test.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        let cli = root.appendingPathComponent("audio-notifications")
+        try FileManager.default.createSymbolicLink(atPath: cli.path, withDestinationPath: CommandLine.arguments[0])
+        test.arguments = ["python3", "apps/macos/Tests/test-control.py"]
+        test.environment = ProcessInfo.processInfo.environment.merging(["HOME": root.path]) { _, new in new }
+        try test.run()
+        while test.isRunning { try await Task.sleep(for: .milliseconds(50)) }
+        precondition(test.terminationStatus == 0)
+    }
+
     static func checkHistory(_ root: URL) async throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
@@ -112,6 +130,10 @@ import SQLite3
     }
 
     @MainActor static func main() async throws {
+        if let args = ControlCLI.arguments {
+            let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!)
+            ControlCLI.run(args, directory: root.appendingPathComponent(".cache/audio-notifications"))
+        }
         let config = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String: String]
         let url = config["url"]!
         let token = config["token"]!
@@ -292,6 +314,10 @@ import SQLite3
         try await wait("default Mac only") { try await serverMode() == "mac-only" }
         listener.macOnly = false
         try await wait("both speakers") { try await serverMode() == "both" }
+        listener.macOnly = true
+        try await wait("restore Mac only") { try await serverMode() == "mac-only" }
+        try await checkControl(listener, root: root)
+        try await wait("both speakers after CLI resume") { try await serverMode() == "both" }
         listener.macOnly = true
         listener.locked = true
         try await wait("lock handoff") { try await serverMode() == "away" }
