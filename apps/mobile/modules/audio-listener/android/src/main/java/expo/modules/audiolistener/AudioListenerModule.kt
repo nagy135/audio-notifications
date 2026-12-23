@@ -58,12 +58,17 @@ class AudioListenerModule : Module() {
     AsyncFunction("historySince") { after: Double -> MessageHistory.since(context, after.toLong()) }
     Function("status") {
       val p = Store.prefs(context)
+      // A replacement server needs a fresh device token. Only suggest the new
+      // address in the pairing form, never forward saved credentials to it.
+      val savedUrl = p.getString("url", null)
+      val retired = savedUrl == "https://nixpi.tail6650cb.ts.net:8444"
+      val pairingUrl = if (savedUrl == null || retired) "https://hetzner.tail6650cb.ts.net:8444" else savedUrl
       mapOf("historyRevision" to MessageHistory.revision, "paired" to p.contains("token"), "running" to ListenerService.running,
         "speechBusy" to ListenerService.speechBusy, "useKokoro" to p.getBoolean("useKokoro", true),
         "kokoroVoice" to p.getString("kokoroVoice", "af_heart"), "lastVoice" to p.getString("lastVoice", ""),
         "state" to ListenerService.state, "speechEngine" to ListenerService.speechEngine, "lastText" to p.getString("lastText", ""),
         "connectionError" to p.getString("connectionError", ""), "connectionErrorAt" to p.getLong("connectionErrorAt", 0).toDouble(),
-        "lastAt" to p.getLong("lastAt", 0).toDouble(), "serverUrl" to p.getString("url", "https://nixpi.tail6650cb.ts.net:8444"),
+        "lastAt" to p.getLong("lastAt", 0).toDouble(), "serverUrl" to pairingUrl, "needsPairing" to retired,
         "batteryExempt" to context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName))
     }
     AsyncFunction("pair") { url: String, code: String ->

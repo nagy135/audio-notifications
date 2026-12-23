@@ -2,7 +2,7 @@ import Combine
 import Foundation
 
 @MainActor final class Listener: ObservableObject {
-    static let defaultURL = "https://nixpi.tail6650cb.ts.net:8444"
+    static let defaultURL = "https://hetzner.tail6650cb.ts.net:8444"
     @Published private(set) var credentials: Credentials?
     @Published private(set) var connection = "Not paired"
     @Published private var playbackActivity = ""

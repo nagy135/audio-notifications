@@ -19,7 +19,7 @@ open "apps/macos/build/Audio Notifications.app"
 
 On first launch, enter a one-use pairing code and click **Pair & listen**.
 Generate the code with the existing `audio-notify-toggle` helper's `pair-code` command.
-The prefilled server is `https://nixpi.tail6650cb.ts.net:8444`.
+The prefilled server is `https://hetzner.tail6650cb.ts.net:8444`.
 
 If this Mac already has `~/.config/audio-notifications/client.json`, you can pair
 before opening the app:
@@ -110,7 +110,7 @@ connection. `mode` reports the local routing choice when connected.
 For remote use, run the same command through an existing SSH login as the
 Mac user. For example, with `sensory` configured as your SSH host, run
 `ssh sensory /opt/homebrew/bin/audio-notifications status`. Launching the GUI
-requires a Mac desktop login. The command interface works with nixpi offline.
+requires a Mac desktop login. The command interface works with the server offline.
 
 ### How a command reaches the window
 

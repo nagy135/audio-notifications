@@ -149,7 +149,10 @@ private struct PairingView: View {
         }
         .textFieldStyle(.roundedBorder)
         .controlSize(.large)
-        .onAppear { server = listener.credentials?.url ?? Listener.defaultURL }
+        .onAppear {
+            let saved = listener.credentials?.url
+            server = saved == "https://nixpi.tail6650cb.ts.net:8444" ? Listener.defaultURL : saved ?? Listener.defaultURL
+        }
     }
 
     private func pair() {

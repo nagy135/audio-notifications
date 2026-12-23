@@ -1,13 +1,13 @@
 ---
 name: audio-notify
-description: Send a short spoken notification to Viktor's paired Android phone through the private nixpi audio notification server. Use when asked to notify Viktor aloud or when he explicitly requests a spoken completion update.
+description: Send a short spoken notification to Viktor's paired Android phone through the private Hetzner audio notification server. Use when asked to notify Viktor aloud or when he explicitly requests a spoken completion update.
 ---
 
 # Audio Notify
 
 Send only the notification the user requested. Broadcast normally. The Mac controls automatic playback. Use `--device` only for an explicitly targeted send. Prefer one or two short sentences; omit credentials and unnecessarily sensitive content.
 
-The server is `https://nixpi.tail6650cb.ts.net:8444` (Tailscale required). The phone must be paired, listening, and reachable. Agent credentials live in `~/.config/audio-notifications/client.json` on the Mac and nixpi; never print them or embed them in source/APKs.
+The server is `https://hetzner.tail6650cb.ts.net:8444` (Tailscale required). The phone must be paired, listening, and reachable. Agent credentials live in `~/.config/audio-notifications/client.json` on the Mac and nixpi; never print them or embed them in source/APKs.
 
 Group every spoken update by conversation. Use the same thread ID and short, descriptive title for progress updates, completions, later turns and retries. Keep both in continuation summaries. The title appears above the messages on Android and is never read aloud. Choose a stable task name such as "Android build" (one line, at most 80 characters), omitting secrets and private details. Keep the notification text itself unchanged.
 

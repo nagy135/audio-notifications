@@ -37,5 +37,5 @@ turns automatic notifications off until it is open again.
 
 The app runs only on Viktor's work Mac (`sensory`), from the checkout at
 `~/Code/audio-notifications` on `main`. Push to `origin` on GitHub, then install
-with the steps above. The server on nixpi is deployed separately (see
+with the steps above. The server on Hetzner is deployed separately (see
 `README.md`) and is unaffected by changes under `apps/macos/`.

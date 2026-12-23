@@ -7,16 +7,27 @@ Native macOS and Expo / React Native Android listeners with a persistent Node.js
 - `apps/server`: REST + WebSocket server, SQLite queue and delivery receipts.
 - `apps/kokoro`: private CPU speech worker using the pinned Kokoro v1.0 float32 model and `kokoro-onnx` (float32 was faster than int8 on nixpi).
 - `skills/audio-notify`: agent skill and Python REST client.
-- `compose.yaml`: private Docker deployment on nixpi.
+- `compose.yaml`: private Docker deployment on Hetzner.
 
 ## Install and listen
 
 1. Install the signed APK and connect Tailscale on the phone.
-2. Enter the one-use pairing code. The prefilled server is `https://nixpi.tail6650cb.ts.net:8444`.
+2. Enter the one-use pairing code. The prefilled server is `https://hetzner.tail6650cb.ts.net:8444`.
 3. Tap **Start listening** on the Messages screen and allow notifications. Open the gear for listener settings, including the battery optimization exemption and voice controls.
 4. Under **Primary voice**, Kokoro is enabled by default with **Heart**. Tap **Choose Kokoro voice** for ten American/British English voices, then preview while listening. Choices persist and apply to the next message. Turn Kokoro off to always use Android speech.
 5. Under **Android fallback voice**, tap **Choose Android voice** to browse and search the current Android speech engine’s available voices. Each voice shows its language and whether it needs internet. **Test selected voice** here deliberately tests Android speech. **Automatic** prefers an installed offline voice in your phone’s language (falling back to US English).
 6. Set media volume, then lock the phone. The persistent notification includes a Stop action.
+
+### Moving from nixpi
+
+The new server has a separate pairing database. Update the producer URL in
+`~/.config/audio-notifications/client.json` before generating codes. Each device
+needs its own one-use code. On Android 1.4.1, the pairing form opens for old
+nixpi pairings. On earlier versions, stop listening, open **Listener settings**
+→ **Change pairing**, and enter the new address above. Pair and start listening
+again. Keep app data to retain history. For macOS, close the app and use the
+pairing helper below. Mac history is stored per device ID, so copy the old
+`History-<id>` directory to the new ID before reopening if migrating history.
 
 ## Mac only and automatic handoff
 
@@ -50,7 +61,7 @@ The listener, WebSocket and Android TextToSpeech engine run in a native foregrou
 
 Android can still stop apps: force-stop, the system's Stop control, reboot, or aggressive manufacturer battery policies require reopening and starting again. Set Tailscale to unrestricted battery use as well if its VPN sleeps. No boot auto-start is installed. Listening consumes more battery than push notifications. Speech follows media volume/output (including Bluetooth); muted media waits until unmuted or expiry. A local offline TTS voice is preferred; install one in Voice settings if needed. Do Not Disturb/device policies may still suppress audio.
 
-Kokoro runs on nixpi without a third-party speech API. The phone always receives the original message text, then requests authenticated WAV audio for that message and its selected voice. When two listeners request different voices, the second waits for the first to finish generating audio. Matching text and voice share a single recording.
+Kokoro runs on Hetzner without a third-party speech API. The phone always receives the original message text, then requests authenticated WAV audio for that message and its selected voice. When two listeners request different voices, the second waits for the first to finish generating audio. Matching text and voice share a single recording.
 
 The server allows 30 seconds in the queue and another 30 seconds for synthesis. Android 1.2.3 and macOS 1.1.1 allow 65 seconds including transfer, up to message expiry. Earlier versions allow 35 seconds total and may still switch to local speech on longer waits. A timeout, failed request, invalid audio or playback error triggers local speech. A message that expires before playback is skipped.
 
@@ -103,7 +114,14 @@ docker compose up -d --build
 sudo tailscale serve --bg --https=8444 http://127.0.0.1:8787
 ```
 
-Deployed checkout: `infiniter@nixpi.tail6650cb.ts.net:~/services/audio-notifications`. Docker binds localhost only; Tailscale Serve provides HTTPS/WSS privately on port 8444. It coexists with the existing service on 8443. SQLite lives in the `audio-data` Docker volume; preserve this volume on upgrades. The container restarts unless stopped and has a health check. Use `docker compose logs --tail=100 server` and `docker compose ps` for diagnostics. Back up SQLite using its online backup API or stop the container before copying the database and WAL files.
+On Hetzner, use the root-owned checkout at `/var/lib/audio-notifications` on
+`main`. The two systemd units in `nix-hosts` manage Compose and Tailscale Serve.
+For updates, pull main, run `docker compose build`, then
+`systemctl restart audio-notifications`. The unit sets `AUDIO_HOST_PORT=18787`
+because another service uses the example's default port 8787. Keep the API
+on loopback and expose HTTPS/WSS only over Tailscale on port 8444.
+
+SQLite lives in the `audio-data` Docker volume; preserve this volume on upgrades. The container restarts unless stopped and has a health check. Use `docker compose logs --tail=100 server` and `docker compose ps` for diagnostics. Back up SQLite using its online backup API or stop the container before copying the database and WAL files.
 
 Connection events are logged as JSON with timestamps: `ws_attempt`, `ws_connected`,
 `ws_rejected`, `ws_disconnected`, `ws_error`, `ws_transport_error`, `ws_timeout`,
@@ -114,7 +132,7 @@ and failures are logged too. Tokens, pairing codes, message text and URL queries
 are excluded. Follow these logs with `docker compose logs -f --tail=100 server`.
 
 If the phone cycles between Connecting and Reconnecting, open
-`https://nixpi.tail6650cb.ts.net:8444/health` in its browser. It should return
+`https://hetzner.tail6650cb.ts.net:8444/health` in its browser. It should return
 `{"ok":true}`. If it cannot load, check the phone's Tailscale VPN, excluded apps,
 Android Private DNS and any competing VPN, then reconnect Tailscale. DNS, routing
 and TLS failures happen before reaching Node and cannot appear in the server's
@@ -137,7 +155,7 @@ connection recovery still needs checking. APK SHA-256:
 The producer/admin bearer token is in the deployment's `.env`. Agent config on each authorized host is `~/.config/audio-notifications/client.json` with mode 600:
 
 ```json
-{"url":"https://nixpi.tail6650cb.ts.net:8444","token":"YOUR_API_TOKEN"}
+{"url":"https://hetzner.tail6650cb.ts.net:8444","token":"YOUR_API_TOKEN"}
 ```
 
 Install the skill directory into `~/.codex/skills/audio-notify`. Its `scripts/notify.py` helper can create a pairing code, list devices, send a message, and wait for playback receipts. Device tokens cannot send messages or administer the service. Pair codes are single use, valid seven days, and rate limited. Only credential hashes are stored in SQLite. Never put producer credentials in an APK or public relay upload.

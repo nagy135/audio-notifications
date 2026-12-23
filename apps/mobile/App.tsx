@@ -15,8 +15,8 @@ export default function App() {
   const [url, setUrl] = useState(status.serverUrl);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
-  const [settings, setSettings] = useState(!status.paired);
-  const [editing, setEditing] = useState(!status.paired);
+  const [settings, setSettings] = useState(!status.paired || status.needsPairing);
+  const [editing, setEditing] = useState(!status.paired || status.needsPairing);
   const refresh = () => setStatus(Listener.status());
   useEffect(() => {
     const timer = setInterval(refresh, 1000);
@@ -40,7 +40,7 @@ export default function App() {
   }
   const connected = status.state === 'Listening' || status.state.startsWith('Speaking') || status.state.startsWith('Preparing');
   const openSettings = () => setSettings(true);
-  const closeSettings = () => { setCode(''); setEditing(!status.paired); setSettings(false); };
+  const closeSettings = () => { setCode(''); setEditing(!status.paired || status.needsPairing); setSettings(false); };
   const accent = connected ? '#b7f36b' : status.running ? '#edbc83' : '#c6d0dc';
   return <SafeAreaProvider><SafeAreaView style={s.page}>
     <StatusBar style="light" />
@@ -90,6 +90,7 @@ export default function App() {
           </>}
           {editing && <View style={s.section}>
             <Text style={s.eyebrow}>CONNECT YOUR PHONE</Text>
+            {status.needsPairing && <Text style={s.hint}>The notification server moved. Pair again with a new code, then start listening. Your history stays on this phone.</Text>}
             <Text style={s.label}>Server address</Text>
             <TextInput accessibilityLabel="Server address" value={url} onChangeText={setUrl} autoCapitalize="none" autoCorrect={false} keyboardType="url" style={s.input} editable={!status.running && !busy} />
             <Text style={s.label}>One-time pairing code</Text>

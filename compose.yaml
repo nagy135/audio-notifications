@@ -9,7 +9,7 @@ services:
       API_TOKEN: ${API_TOKEN:?Set API_TOKEN in .env}
       KOKORO_URL: http://kokoro:8880
     ports:
-      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:${AUDIO_HOST_PORT:-8787}:8787"
     volumes:
       - audio-data:/data
     read_only: true

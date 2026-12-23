@@ -7,7 +7,7 @@ export type HistoryMessage = {
 export type ListenerStatus = {
   historyRevision: number;
   paired: boolean; running: boolean; state: string; lastText: string;
-  lastAt: number; serverUrl: string; batteryExempt: boolean; speechEngine: string;
+  lastAt: number; serverUrl: string; needsPairing: boolean; batteryExempt: boolean; speechEngine: string;
   speechBusy: boolean; useKokoro: boolean; kokoroVoice: string; lastVoice: string;
   connectionError: string; connectionErrorAt: number;
 };
