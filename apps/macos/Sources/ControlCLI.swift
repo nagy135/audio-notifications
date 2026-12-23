@@ -79,6 +79,19 @@ import AppKit
         guard let reply else {
             throw ClientError.message("App control unavailable. Check the installed version and login session.")
         }
+        // AppKit finishes hiding and unhiding after the main actor yields.
+        // Wait on the client so the GUI remains free to process those events.
+        if args == ["show"] || args == ["hide"] {
+            let visible = args == ["show"]
+            var state = reply
+            for _ in 0..<80 {
+                if state["windowVisible"] as? Bool == visible { return state }
+                Thread.sleep(forTimeInterval: 0.025)
+                guard let next = try ControlSocket.request(["status"], directory: directory) else { break }
+                state = next
+            }
+            throw ClientError.message("Could not confirm the requested window visibility.")
+        }
         if args == ["quit"], let pid = reply["pid"] as? Int32 {
             for _ in 0..<100 {
                 if kill(pid, 0) != 0 && errno == ESRCH { return try stopped(["status"]) }
