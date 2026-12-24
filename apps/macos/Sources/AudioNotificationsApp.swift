@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 private enum ReceiverStyle {
@@ -170,6 +171,9 @@ private struct PairingView: View {
     private var listener: Listener!
     private var window: NSWindow!
     private var resumeAfterSleep = false
+    private static let skipKey = EventHotKeyID(signature: 0x414E4F54, id: 1) // ANOT
+    private var skipHotKey: EventHotKeyRef?
+    private var skipHandler: EventHandlerRef?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         marker.start { message in
@@ -211,6 +215,7 @@ private struct PairingView: View {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wokeUp),
                                                           name: NSWorkspace.didWakeNotification, object: nil)
         listener.start()
+        installSkipHotKey()
         do {
             controlSocket = try ControlSocket(directory: ControlSocket.directory, handle: { [weak self] args in
                 guard let self else { throw ClientError.message("App is quitting.") }
@@ -259,10 +264,38 @@ private struct PairingView: View {
         listener.start()
     }
 
+    @objc private func skipQueue() {
+        Task { await listener.skipQueue() }
+    }
+
+    private func installSkipHotKey() {
+        let target = GetApplicationEventTarget()
+        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let installed = InstallEventHandler(target, { _, event, _ in
+            var key = EventHotKeyID()
+            guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                    nil, MemoryLayout<EventHotKeyID>.size, nil, &key) == noErr,
+                  key.signature == AppDelegate.skipKey.signature, key.id == AppDelegate.skipKey.id
+            else { return OSStatus(eventNotHandledErr) }
+            MainActor.assumeIsolated { (NSApp.delegate as? AppDelegate)?.skipQueue() }
+            return noErr
+        }, 1, &type, nil, &skipHandler)
+        guard installed == noErr,
+              RegisterEventHotKey(UInt32(kVK_ANSI_M), UInt32(cmdKey | optionKey | shiftKey),
+                                  Self.skipKey, target, UInt32(kEventHotKeyExclusive), &skipHotKey) == noErr else {
+            listener.error = "Could not register ⌥⇧⌘M. Use Skip Current and Queued Notifications in the app menu."
+            return
+        }
+    }
+
     private func installMenu() {
         let menu = NSMenu()
         let item = NSMenuItem()
         let appMenu = NSMenu()
+        let skip = appMenu.addItem(withTitle: "Skip Current and Queued Notifications", action: #selector(skipQueue), keyEquivalent: "m")
+        skip.target = self
+        skip.keyEquivalentModifierMask = [.command, .option, .shift]
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Audio Notifications", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.submenu = appMenu
         menu.addItem(item)
@@ -294,6 +327,8 @@ private struct PairingView: View {
     func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let skipHotKey { UnregisterEventHotKey(skipHotKey) }
+        if let skipHandler { RemoveEventHandler(skipHandler) }
         controlSocket = nil
         marker.stop()
         listener?.stop()

@@ -41,6 +41,8 @@ In macOS 1.2.0 the **Mac only** switch is on by default. Change it in the main w
 
 Unlocking restores the saved switch. Each message keeps its original route, including on reconnect. Both apps save history and support manual replay. An explicit device target bypasses this routing. Quitting the Mac app still disables automatic skill sends. Keep it open when leaving the desk.
 
+Press **Command-Option-Shift-M** anywhere while the Mac app is running to stop playback and skip this Mac's queue. The server includes `createdAt` (Unix milliseconds) in each message frame. The Mac saves messages created through the keypress to history and acknowledges them as `silent`. Other devices and future messages keep their normal routing.
+
 Android 1.3.0 accepts silent copies. The server holds them for older clients until upgrade or normal message cleanup, so an older APK cannot speak a silent copy. After installing, check that listening is running.
 
 ## Android message history

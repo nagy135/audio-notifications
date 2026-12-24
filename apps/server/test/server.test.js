@@ -941,6 +941,35 @@ test('broadcast routing follows live Mac mode, locks and disconnections without 
   await checkRoute('paused', true, false);
 });
 
+test('a Mac can save its own audible delivery silently without changing other recipients', async (t) => {
+  const now = Date.now();
+  const { api, pair, listen } = await setup(t, { now: () => now });
+  const mac = await pair();
+  const phone = await pair();
+  const desktop = listen(mac, modeHeaders(mac, 'both'));
+  const mobile = listen(phone, modeHeaders(phone, 'android'));
+  await desktop.next();
+  await mobile.next();
+  const { body } = await api('/v1/messages', { text: 'skip on Mac' });
+  for (const client of [desktop, mobile]) {
+    const message = await client.next();
+    assert.equal(message.createdAt, now);
+    assert.equal(message.silent, false);
+    client.ws.send(
+      JSON.stringify({ type: 'ack', id: body.id, status: 'silent' }),
+    );
+    client.ws.ping();
+    await once(client.ws, 'pong');
+  }
+  const { deliveries } = (await api('/v1/messages/' + body.id)).body;
+  const skipped = deliveries.find((d) => d.device_id === mac.deviceId);
+  const other = deliveries.find((d) => d.device_id === phone.deviceId);
+  assert.equal(skipped.status, 'silent');
+  assert.equal(skipped.silent, true);
+  assert.equal(other.status, 'queued');
+  assert.equal(other.silent, false);
+});
+
 test('legacy phones skip silent rows until upgrade, then sync history even past speech expiry', async (t) => {
   let clock = Date.now();
   const { api, pair, listen } = await setup(t, { now: () => clock });

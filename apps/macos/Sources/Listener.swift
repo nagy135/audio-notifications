@@ -53,6 +53,7 @@ import Foundation
     private var playbackTask: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     @Published private(set) var active: IncomingMessage?
+    private var skipThrough: Double = 0
 
     init(credentials: Credentials? = nil, output: SpeechOutput? = nil,
          receiptDirectory: URL? = nil, defaults: UserDefaults = .standard,
@@ -74,6 +75,7 @@ import Foundation
         let store = try ReceiptStore(deviceId: credentials.deviceId, directory: receiptDirectory)
         stop()
         receipts = store
+        skipThrough = defaults.double(forKey: "skipThrough-\(credentials.deviceId)")
         let directory = store.directory.appendingPathComponent("History-\(credentials.deviceId)", isDirectory: true)
         cache = ReplayCache(directory: directory.appendingPathComponent("Audio", isDirectory: true))
         history = nil
@@ -105,6 +107,26 @@ import Foundation
 
     func toggleListening() {
         if listening { stop() } else { start() }
+    }
+
+    func skipQueue() async {
+        // The server sends just one delivery at a time. Remember the cutoff
+        // per pairing so a reconnect or restart can't play the remaining queue.
+        if let credentials {
+            skipThrough = Date().timeIntervalSince1970 * 1000
+            defaults.set(skipThrough, forKey: "skipThrough-\(credentials.deviceId)")
+        }
+        guard let message = active else { stopReplay(); return }
+        playbackTask?.cancel()
+        output.stop()
+        guard message.createdAt != nil else {
+            // Older servers ignore silent acknowledgements for audible deliveries.
+            await complete(message, status: "failed", error: "Skipped current notification. Update the server to skip the queue.")
+            return
+        }
+        let saved = history != nil && historyError.isEmpty
+        await complete(message, status: saved ? "silent" : "failed",
+                       error: saved ? nil : "Could not save history")
     }
 
     func start() {
@@ -219,7 +241,7 @@ import Foundation
             if try history?.insert(record) == true { messages.insert(record, at: 0) }
             if history != nil { historyError = "" }
         } catch { historyError = error.localizedDescription }
-        if message.silent == true {
+        if message.silent == true || (message.createdAt ?? .infinity) <= skipThrough {
             // The history database deduplicates by ID if this ack is lost.
             let saved = history != nil && historyError.isEmpty
             try await send(Receipt(id: message.id, status: saved ? "silent" : "failed",

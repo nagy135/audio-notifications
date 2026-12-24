@@ -75,6 +75,7 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
         threadTitle: message.thread_title ?? undefined,
         projectId: message.project_id ?? undefined,
         projectName: message.project_name ?? undefined,
+        createdAt: message.created_at,
         expiresAt: message.expires_at,
       }),
     );
@@ -101,20 +102,22 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
         ack.type !== 'ack' ||
         !ws.inflight ||
         ack.id !== ws.inflight ||
-        (ack.status === 'silent' && !ws.silent) ||
+        // A Mac can skip speech and keep its own delivery as history only.
+        (ack.status === 'silent' && !ws.silent && !MAC_MODES.has(ws.mode)) ||
         (ack.status === 'spoken' && ws.silent) ||
         !ACK_STATUSES.has(ack.status)
       )
         return;
       db.prepare(
         `
-        UPDATE deliveries SET status=?,updated_at=?,error=?
+        UPDATE deliveries SET status=?,updated_at=?,error=?,silent=?
         WHERE device_id=? AND message_id=? AND status='queued'
       `,
       ).run(
         ack.status,
         now(),
         typeof ack.error === 'string' ? ack.error.slice(0, 200) : null,
+        ws.silent || ack.status === 'silent' ? 1 : 0,
         deviceId,
         ack.id,
       );

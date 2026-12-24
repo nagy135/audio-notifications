@@ -387,7 +387,53 @@ import SQLite3
         recording.remove(20)
         assert(listener.replayID == nil && speechAfterRelaunch.pending == nil)
         print("PASS: microphone use delays, pauses and resumes both voices, preserves receipts, skips expiry and allows replay cancellation")
+
+        let current = try await send("Skip now", ttl: 300)
+        try await wait("Kokoro playing") { speechAfterRelaunch.pending != nil }
+        let next = try await send("Skip next", ttl: 30)
+        let last = try await send("Skip last", ttl: 600)
+        let started = speechAfterRelaunch.audioCount
+        let spoken = speechAfterRelaunch.spoken
+        await listener.skipQueue()
+        assert(listener.active == nil && listener.activity.isEmpty && speechAfterRelaunch.pending == nil)
+        assert(listener.listening && listener.connection == "Listening" && listener.macOnly)
+        speechAfterRelaunch.hold = false
+        // Server timestamps have millisecond precision.
+        try await Task.sleep(for: .milliseconds(2))
+        let fresh = try await send("Play after skip")
+        try await wait("new audio after skip") { try await status(fresh) == "spoken" }
+        for id in [current, next, last] {
+            let receipt = try await status(id)
+            assert(receipt == "silent")
+        }
+        assert(listener.messages.prefix(4).map(\.id) == [fresh, last, next, current])
+        assert(speechAfterRelaunch.audioCount == started + 1 && speechAfterRelaunch.spoken == spoken)
+        print("PASS: skip stops Kokoro, drains mixed TTLs to history, and leaves new speech enabled")
+
+        recording.insert(20)
+        let blocked = try await send("Skip while recording")
+        try await wait("speech held for input") { listener.activity.contains("Microphone in use") }
+        let backlog = try await send("Queued across reconnect")
+        _ = try await post("/test/drop", [:])
+        try await wait("offline before skip") { listener.connection != "Listening" }
+        await listener.skipQueue()
+        assert(listener.activity.isEmpty && listener.listening)
         listener.stop()
+        recording.remove(20)
+        listener = Listener(credentials: credentials, output: speechAfterRelaunch, receiptDirectory: root, defaults: settings,
+                            isMicrophoneInUse: externalInput)
+        listener.start()
+        for id in [blocked, backlog] {
+            try await wait("skip survives relaunch") { try await status(id) == "silent" }
+        }
+        assert(speechAfterRelaunch.audioCount == started + 1 && speechAfterRelaunch.spoken == spoken)
+        listener.stop()
+        speechAfterRelaunch.hold = true
+        listener.replay(recorded)
+        try await wait("replay while paused") { speechAfterRelaunch.pending != nil }
+        await listener.skipQueue()
+        assert(!listener.listening && listener.replayID == nil && speechAfterRelaunch.pending == nil)
+        print("PASS: skip during microphone use and disconnect survives restart, and stops manual replay while paused")
         try await checkHistory(root)
 
         let store = try ReceiptStore(deviceId: UUID().uuidString, directory: root)

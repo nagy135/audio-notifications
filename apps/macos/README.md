@@ -168,6 +168,11 @@ Reduce Motion disables the slide.
 
 ## Controls and behavior
 
+- Press **Command-Option-Shift-M** from any app to stop playback or replay and
+  skip all notifications already queued for this Mac. Skipped messages stay in
+  history. The shortcut leaves listening and routing unchanged, so new messages
+  play normally. You can also choose **Skip Current and Queued Notifications**
+  from the Audio Notifications menu.
 - **Pause listening / Resume listening** stops or resumes the listener. Command-Shift-P
   does the same. Every launch starts listening.
 - On macOS 14.2 or newer, when another app uses an audio input, new alerts

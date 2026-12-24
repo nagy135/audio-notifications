@@ -73,6 +73,7 @@ struct IncomingMessage: Decodable {
     let id: String
     let text: String
     let expiresAt: Double
+    var createdAt: Double? = nil
     let threadId: String?
     let threadTitle: String?
     var projectId: String? = nil
