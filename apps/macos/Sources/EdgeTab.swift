@@ -5,6 +5,9 @@ import QuartzCore
 /// A nonactivating panel so the first click reaches the button while another app is active.
 @MainActor final class EdgeTab: NSPanel {
     private let button: WaveformButton
+    private let skip: TabButton
+    private let topDrawer: NSView
+    private let lowerTab: NSView
     private let speaker: TabButton
     private let laptop: TabButton
     private let controls: NSView
@@ -15,6 +18,8 @@ import QuartzCore
     private let listener: Listener
     private let defaults: UserDefaults
     private var observation: AnyCancellable?
+    private var playbackObservation: AnyCancellable?
+    private var playing = false
     private var hovered = false
     private let listenerWindow: NSWindow
     private var showing = false
@@ -35,12 +40,15 @@ import QuartzCore
         listenerWindow = window
         button = WaveformButton(frame: frame)
         body = NSView(frame: frame)
+        lowerTab = NSView(frame: frame)
         strip = StripButton(frame: NSRect(x: frame.width - StripButton.hoverWidth, y: 0,
                                           width: StripButton.hoverWidth, height: frame.height))
         let minimizerFrame = NSRect(x: -Self.minimizerReach, y: 0,
                                     width: Self.minimizerReach + Self.minimizerOverlap, height: frame.height)
         minimizer = MinimizeButton(frame: NSRect(origin: NSPoint(x: minimizerFrame.width, y: 0), size: minimizerFrame.size))
         let speakerFrame = NSRect(x: 0, y: 0, width: frame.width, height: 30)
+        skip = TabButton(frame: speakerFrame)
+        topDrawer = NSView(frame: speakerFrame.offsetBy(dx: 0, dy: frame.height))
         speaker = TabButton(frame: speakerFrame.offsetBy(dx: 0, dy: speakerFrame.height))
         laptop = TabButton(frame: speakerFrame)
         let height = 2 * speakerFrame.height
@@ -67,7 +75,12 @@ import QuartzCore
         for view in [body, controls, minimizer] { view.wantsLayer = true }
         body.isHidden = true
         clip.addSubview(body)
-        strip.autoresizingMask = [.minXMargin, .minYMargin]
+        body.addSubview(lowerTab)
+        topDrawer.wantsLayer = true
+        topDrawer.layer?.masksToBounds = true
+        topDrawer.isHidden = true
+        body.addSubview(topDrawer)
+        topDrawer.addSubview(skip)
         strip.isHidden = true
         // Animations start from the last value on screen, so keep the hidden strip clear.
         strip.alphaValue = 0
@@ -86,8 +99,8 @@ import QuartzCore
         sideDrawer.wantsLayer = true
         sideDrawer.layer?.masksToBounds = true
         sideDrawer.addSubview(minimizer)
-        body.addSubview(sideDrawer)
-        body.addSubview(button)
+        lowerTab.addSubview(sideDrawer)
+        lowerTab.addSubview(button)
         for (control, label, action) in [(minimizer, "Minimize tab", #selector(minimizeTab)),
                                          (strip, "Restore tab", #selector(restoreTab))] as [(NSButton, String, Selector)] {
             control.isBordered = false
@@ -103,17 +116,24 @@ import QuartzCore
         drawer.autoresizingMask = [.height, .minXMargin]
         drawer.wantsLayer = true
         drawer.layer?.masksToBounds = true
-        body.addSubview(drawer)
+        lowerTab.addSubview(drawer)
         drawer.addSubview(controls)
-        for control in [speaker, laptop] {
+        controls.addSubview(speaker)
+        controls.addSubview(laptop)
+        for control in [skip, speaker, laptop] {
             control.contentTintColor = .white
             control.title = ""
             control.isBordered = false
             control.imagePosition = .imageOnly
             control.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
             control.target = self
-            controls.addSubview(control)
         }
+        skip.action = #selector(skipQueue)
+        skip.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: "Stop")
+        skip.contentTintColor = .systemOrange
+        let skipLabel = "Skip current and queued notifications"
+        skip.toolTip = skipLabel + " (⌥⇧⌘M)"
+        skip.setAccessibilityLabel(skipLabel)
         speaker.action = #selector(toggleListening)
         speaker.image = NSImage(systemSymbolName: "speaker.slash.fill", accessibilityDescription: "Mute")
         laptop.action = #selector(toggleMacOnly)
@@ -141,7 +161,23 @@ import QuartzCore
                 self.button.macOnly = macOnly && credentials != nil
                 self.strip.color = paused ? .systemOrange : self.button.macOnly ? TabButton.blue : TabButton.mint
             }
+        playbackObservation = listener.playback.sink { [weak self] playing in
+            guard let self else { return }
+            self.playing = playing
+            guard self.showing, !self.minimized else { return }
+            // Preserve the lower drawer even if it's halfway through closing.
+            self.resize(to: self.lowerTab.frame.size, showSkip: playing)
+            self.invalidateShadow()
+            if playing {
+                self.slide(self.skip, "y", from: -self.skip.frame.height, to: 0, duration: 0.15, timing: .easeOut)
+            }
+        }
         showStripIfMinimized()
+    }
+
+    @objc private func skipQueue() {
+        guard showing, !minimized, playing else { return }
+        Task { await listener.skipQueue() }
     }
 
     @objc private func toggleMacOnly() {
@@ -205,7 +241,7 @@ import QuartzCore
         clearHover()
         minimized = false
         let start = button.frame.width - frame.width
-        resize(to: button.frame.size)
+        resizeDrawer(false)
         body.isHidden = false
         // The waveform comes back out from behind the edge while the strip fades.
         slideBody(from: start, to: 0, duration: 0.28, timing: .easeOut) { [weak self] in self?.finishShowing() }
@@ -279,11 +315,16 @@ import QuartzCore
         CATransaction.commit()
     }
 
-    /// Keeps the top right corner in place on the screen edge.
-    private func resize(to size: NSSize) {
-        guard frame.size != size else { return }
-        setFrame(NSRect(x: frame.maxX - size.width, y: frame.maxY - size.height,
-                        width: size.width, height: size.height), display: true)
+    /// Keep the waveform fixed while the playback control grows up and hover controls grow down.
+    private func resize(to size: NSSize, showSkip: Bool = false) {
+        guard lowerTab.frame.size != size || topDrawer.isHidden == showSkip else { return }
+        let anchor = frame.minY + lowerTab.frame.height
+        lowerTab.setFrameSize(size)
+        topDrawer.isHidden = !showSkip
+        topDrawer.setFrameOrigin(NSPoint(x: size.width - skip.frame.width, y: size.height))
+        strip.setFrameOrigin(NSPoint(x: size.width - strip.frame.width, y: size.height - strip.frame.height))
+        setFrame(NSRect(x: frame.maxX - size.width, y: anchor - size.height,
+                        width: size.width, height: size.height + (showSkip ? skip.frame.height : 0)), display: true)
     }
 
     private func resizeStrip(hovered: Bool) {
@@ -297,7 +338,7 @@ import QuartzCore
             size.width += Self.minimizerReach
             size.height += controls.frame.height
         }
-        resize(to: size)
+        resize(to: size, showSkip: playing)
     }
 
     private func placeDrawer(open: Bool) {
@@ -359,20 +400,21 @@ import QuartzCore
 
     private func updateHover(with event: NSEvent) {
         // A panel can receive a final mouseMoved outside its tracking area after mouseExited.
-        // While a drawer slides away, only the waveform or the idle strip can reopen it.
+        // While a drawer slides away, only the persistent buttons can reopen it.
         let point = event.locationInWindow
         if minimized {
             let width = hovered ? StripButton.hoverWidth : StripButton.idleWidth
             setHovered(NSMouseInRect(point, NSRect(x: frame.width - width, y: 0, width: width, height: frame.height), false))
             return
         }
-        // The open tab is L-shaped. Its empty lower left corner belongs to the app below.
+        // The empty corners above and below the minimizer aren't buttons.
         let size = button.frame.size
         let left = frame.width - size.width
-        let row = NSRect(x: hovered ? 0 : left, y: frame.height - size.height,
+        let row = NSRect(x: hovered ? 0 : left, y: lowerTab.frame.height - size.height,
                          width: hovered ? frame.width : size.width, height: size.height)
-        let column = NSRect(x: left, y: 0, width: size.width, height: frame.height)
-        setHovered(NSMouseInRect(point, row, false) || (hovered && NSMouseInRect(point, column, false)))
+        let bottom = hovered ? 0 : row.minY
+        let column = NSRect(x: left, y: bottom, width: size.width, height: frame.height - bottom)
+        setHovered(NSMouseInRect(point, row, false) || NSMouseInRect(point, column, false))
     }
 
     override func mouseEntered(with event: NSEvent) { updateHover(with: event) }
@@ -394,7 +436,7 @@ import QuartzCore
 
     func setShown(_ show: Bool) {
         if show, let visible = NSScreen.screens.first?.visibleFrame {
-            setFrameOrigin(NSPoint(x: visible.maxX - frame.width, y: visible.maxY - frame.height - 96))
+            setFrameOrigin(NSPoint(x: visible.maxX - frame.width, y: visible.maxY - lowerTab.frame.height - 96))
             if !isVisible { orderFrontRegardless() }
         }
         guard showing != show else { return }

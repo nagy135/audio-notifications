@@ -14,13 +14,17 @@ import AppKit
         let suite = "edge-tests-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let listener = Listener(receiptDirectory: directory, defaults: defaults)
+        let speech = FakeSpeech()
+        speech.hold = true
+        let listener = Listener(output: speech, receiptDirectory: directory, defaults: defaults,
+                                isMicrophoneInUse: { false })
         let tab = EdgeTab(window: window, listener: listener, defaults: defaults)
         func find(_ label: String, in view: NSView) -> NSButton? {
             if let button = view as? NSButton, button.toolTip == label { return button }
             return view.subviews.lazy.compactMap { find(label, in: $0) }.first
         }
         let button = find("Show Audio Notifications", in: tab.contentView!)!
+        let skip = find("Skip current and queued notifications (⌥⇧⌘M)", in: tab.contentView!)!
         let minimizer = find("Minimize tab", in: tab.contentView!)!
         let strip = find("Restore tab", in: tab.contentView!)!
         /// The waveform's left edge within the panel.
@@ -185,6 +189,61 @@ import AppKit
         tab.setShown(true)
         wait(0.35)
         precondition(tab.isVisible && !tab.ignoresMouseEvents && offset == 0 && tab.frame == collapsed)
+
+        // Playback grows upward without requiring hover or moving any existing button.
+        let record = HistoryMessage(IncomingMessage(type: "message", id: "test", text: "Test", expiresAt: 0,
+                                                    threadId: nil, threadTitle: nil))
+        precondition(skip.isHiddenOrHasHiddenAncestor)
+        listener.replay(record)
+        wait(0.3)
+        let playing = tab.frame
+        precondition(playing == NSRect(x: collapsed.minX, y: collapsed.minY, width: 28, height: 66))
+        precondition(drawnWidth(fromTop: 15) > 24 && clip.hitTest(column(51)) === skip)
+        precondition(skip.image != nil && skip.acceptsFirstMouse(for: nil) && clip.hitTest(column(18)) === button)
+        tab.mouseEntered(with: enter)
+        wait(0.2)
+        precondition(tab.frame.height == 126 && tab.frame.minY == expanded.minY)
+        precondition(clip.hitTest(column(111)) === skip && clip.hitTest(column(78)) === button)
+        precondition(clip.hitTest(column(45)) === speaker && clip.hitTest(column(15)) === laptop)
+        move(to: NSPoint(x: 11, y: 111))
+        wait(0.25)
+        precondition(tab.frame == playing, "The empty corner beside skip must close the hover drawer")
+        speech.pause()
+        precondition(tab.frame == collapsed && skip.isHiddenOrHasHiddenAncestor)
+        speech.resume()
+        wait(0.2)
+        precondition(tab.frame == playing)
+        tab.setMinimized(true)
+        precondition(tab.frame.size == NSSize(width: 4, height: 36) && tab.frame.maxY == collapsed.maxY)
+        tab.setMinimized(false)
+        precondition(tab.frame == playing)
+        tab.setShown(false)
+        wait(0.25)
+        tab.setShown(true)
+        wait(0.3)
+        precondition(tab.frame == playing)
+        tab.mouseEntered(with: enter)
+        wait(0.2)
+        skip.performClick(nil)
+        wait(0.2)
+        precondition(listener.replayID == nil && speech.pending == nil && listener.listening && listener.macOnly)
+        precondition(defaults.double(forKey: "skipThrough-" + listener.credentials!.deviceId) > 0)
+        precondition(!app.isActive && !window.isVisible && !tab.isKeyWindow && skip.isHiddenOrHasHiddenAncestor)
+        tab.mouseExited(with: exit)
+        wait(0.25)
+        precondition(tab.frame == collapsed)
+        tab.mouseEntered(with: enter)
+        wait(0.2)
+        listener.replay(record)
+        wait(0.25)
+        precondition(tab.frame.height == 126 && clip.hitTest(column(45)) === speaker)
+        speech.release()
+        wait(0.2)
+        precondition(tab.frame == expanded && listener.replayID == nil)
+        tab.mouseExited(with: exit)
+        wait(0.25)
+        precondition(tab.frame == collapsed)
+        print("PASS: playback-only skip button, upward expansion, pause, restore, completion and skip without focus")
 
         // Minimize to a strip that takes only its own four points from the app below.
         minimizer.performClick(nil)

@@ -43,6 +43,7 @@ import Foundation
     private let defaults: UserDefaults
     private let api = API()
     private let output: SpeechOutput
+    var playback: AnyPublisher<Bool, Never> { output.isPlaying.removeDuplicates().eraseToAnyPublisher() }
     private let isMicrophoneInUse: @MainActor () async -> Bool
     private let receiptDirectory: URL?
     private var receipts: ReceiptStore?

@@ -1,7 +1,9 @@
 import AVFoundation
+import Combine
 import Foundation
 
 @MainActor protocol SpeechOutput: AnyObject {
+    var isPlaying: CurrentValueSubject<Bool, Never> { get }
     func playAudio(_ data: Data) async throws
     func speak(_ text: String) async throws
     func pause()
@@ -10,6 +12,7 @@ import Foundation
 }
 
 @MainActor final class SpeechPlayer: NSObject, SpeechOutput, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
+    let isPlaying = CurrentValueSubject<Bool, Never>(false)
     private let mute: SpeechMute
     private let synthesizer = AVSpeechSynthesizer()
     private var utterance: AVSpeechUtterance?
@@ -32,7 +35,9 @@ import Foundation
         try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
             mute.begin()
-            if !audio.play() {
+            if audio.play() {
+                isPlaying.send(true)
+            } else {
                 finish(.failure(ClientError.message("Could not play Kokoro audio.")))
             }
         }
@@ -53,6 +58,7 @@ import Foundation
     func pause() {
         guard continuation != nil else { return }
         paused = true
+        isPlaying.send(false)
         player?.pause()
         if utterance != nil && !synthesizer.pauseSpeaking(at: .immediate) {
             // Speech may still be starting. Stop it and retry when the microphone is free.
@@ -66,8 +72,14 @@ import Foundation
         paused = false
         mute.begin()
         if let player {
-            if !player.play() { finish(.failure(ClientError.message("Could not resume Kokoro audio."))) }
-        } else if !synthesizer.continueSpeaking() {
+            if player.play() {
+                isPlaying.send(true)
+            } else {
+                finish(.failure(ClientError.message("Could not resume Kokoro audio.")))
+            }
+        } else if synthesizer.continueSpeaking() {
+            isPlaying.send(true)
+        } else {
             stop()
         }
     }
@@ -82,6 +94,7 @@ import Foundation
     }
 
     private func finish(_ result: Result<Void, Error>) {
+        isPlaying.send(false)
         mute.end()
         paused = false
         let pending = continuation
@@ -109,6 +122,7 @@ import Foundation
         Task { @MainActor in
             guard self.utterance === utterance, !self.paused else { return }
             self.mute.begin()
+            self.isPlaying.send(true)
         }
     }
 

@@ -155,6 +155,11 @@ appears next to Kokoro in the main window. The preference persists across launch
 Click the waveform itself to bring the listener forward, including when
 minimized or hidden. The tab slides away when the app is active.
 
+While this Mac is playing a notification or replay, an orange stop button slides
+up above the waveform automatically. Click it to stop playback and skip queued
+notifications, just like **Command-Option-Shift-M**. The button disappears when
+playback pauses or ends. It stays hidden while the tab is minimized.
+
 Hovering also slides out a chevron on the left of the waveform. Click it to minimize
 the tab to a translucent 4 × 36 point strip, for example while watching a video. The
 strip is mint while listening, blue when **Mac only** is on and orange when paused.
