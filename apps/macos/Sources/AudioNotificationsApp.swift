@@ -9,7 +9,6 @@ private enum ReceiverStyle {
 
 struct ListenerCard: View {
     @ObservedObject var listener: Listener
-    @State private var showPairing = false
 
     var body: some View {
         Group {
@@ -18,40 +17,19 @@ struct ListenerCard: View {
             } else {
                 VStack(spacing: 0) {
                     HStack(spacing: 12) {
-                        Image(systemName: listener.listening || !listener.activity.isEmpty ? "waveform" : "pause.fill")
-                            .font(.system(size: 24, weight: .medium))
-                            .foregroundStyle(listener.listening ? ReceiverStyle.blue : Color.secondary)
-                            .frame(width: 32)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(listener.connection)
                                 .font(.system(size: 19, weight: .semibold, design: .rounded))
                             Text(statusDetail).font(.system(size: 12)).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(action: listener.toggleListening) {
-                            Label(listener.listening ? "Pause listening" : "Resume listening",
-                                  systemImage: listener.listening ? "pause.fill" : "play.fill")
-                        }
-                        .keyboardShortcut("p", modifiers: [.command, .shift])
-                        Button { showPairing = true } label: {
-                            Image(systemName: "slider.horizontal.3").frame(width: 24, height: 24)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Connection settings")
-                        .help("Connection settings")
+                        ListenerControls(listener: listener)
                     }
-                    .padding(.horizontal, 20).padding(.vertical, 16)
+                    .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 14)
                     HistoryView(listener: listener)
-                    Divider()
-                    if !listener.replayError.isEmpty { warning(listener.replayError) }
-                    if !listener.historyError.isEmpty { warning(listener.historyError) }
-                    if !listener.error.isEmpty { warning(listener.error) }
-                    PlaybackControls(listener: listener, mute: listener.mute)
+                    ListenerWarnings(listener: listener, mute: listener.mute)
                 }
                 .frame(minWidth: 480, idealWidth: 560, minHeight: 420, idealHeight: 660)
-                .sheet(isPresented: $showPairing) {
-                    PairingView(listener: listener) { showPairing = false }
-                }
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -60,9 +38,27 @@ struct ListenerCard: View {
 
     private var statusDetail: String {
         if !listener.activity.isEmpty { return listener.activity }
-        let count = listener.messages.count
-        let total = count == 1 ? "1 message" : "\(count) messages"
-        return listener.lastPlayback.isEmpty ? total : "\(total) · Last played with \(listener.lastPlayback)"
+        if !listener.listening {
+            return listener.macOnly ? "Mac only on resume" : "Mac and Android on resume"
+        }
+        return listener.macOnly ? "Mac only while unlocked" : "Mac and Android"
+    }
+}
+
+private struct ListenerWarnings: View {
+    @ObservedObject var listener: Listener
+    @ObservedObject var mute: SpeechMute
+
+    var body: some View {
+        let warnings = [listener.replayError, listener.historyError, listener.error, mute.warning]
+        if warnings.contains(where: { !$0.isEmpty }) {
+            Divider()
+            VStack {
+                ForEach(warnings.indices, id: \.self) { index in
+                    if !warnings[index].isEmpty { warning(warnings[index]) }
+                }
+            }.padding(.bottom, 12)
+        }
     }
 }
 
@@ -73,34 +69,63 @@ private func warning(_ text: String) -> some View {
         .textSelection(.enabled).padding(.horizontal, 20).padding(.top, 8)
 }
 
-private struct PlaybackControls: View {
+private struct SettingsButton: View {
     @ObservedObject var listener: Listener
-    @ObservedObject var mute: SpeechMute
+    @State private var showSettings = false
+    @State private var showPairing = false
 
     var body: some View {
-        VStack(spacing: 6) {
-            if !mute.warning.isEmpty { warning(mute.warning) }
-            HStack(spacing: 8) {
-                Toggle("Kokoro", isOn: $listener.useKokoro)
-                    .help("Use the Kokoro Sarah voice, with macOS speech as a fallback")
-                Spacer()
-                Toggle("Mac only", isOn: $listener.macOnly)
-                    .help("Play broadcasts only on this Mac while unlocked. Lock or pause to listen on Android.")
-                Spacer()
-                Toggle("Mute other apps while speaking", isOn: $mute.enabled)
-                    .disabled(!SpeechMute.supported)
-                    .help("Temporarily silence other apps during speech and replay. Media keeps playing.")
+        Button { showSettings.toggle() } label: {
+            Image(systemName: "slider.horizontal.3").frame(width: 28, height: 24)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Playback and connection settings")
+        .help("Playback and connection settings")
+        .disabled(listener.credentials == nil)
+        .popover(isPresented: $showSettings, arrowEdge: .bottom) {
+            PlaybackSettings(listener: listener, mute: listener.mute) {
+                showSettings = false
+                showPairing = true
             }
-            .toggleStyle(.switch).controlSize(.small)
-            .padding(.horizontal, 20)
+        }
+        .sheet(isPresented: $showPairing) {
+            PairingView(listener: listener) { showPairing = false }
+        }
+        .frame(width: 44, height: 26)
+    }
+}
+
+private struct PlaybackSettings: View {
+    @ObservedObject var listener: Listener
+    @ObservedObject var mute: SpeechMute
+    let connect: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Playback").font(.headline)
+            Toggle(isOn: $listener.useKokoro) { HStack { Text("Use Kokoro"); Spacer() } }
+                .help("Use the Kokoro Sarah voice, with macOS speech as a fallback")
+            Toggle(isOn: $mute.enabled) { HStack { Text("Mute other apps while speaking"); Spacer() } }
+                .disabled(!SpeechMute.supported)
+                .help("Temporarily silence other apps during speech and replay. Media keeps playing.")
             if mute.enabled || !SpeechMute.supported {
                 Text(SpeechMute.supported
                     ? "macOS may request system audio recording access. Other apps’ audio is discarded immediately."
                     : "Muting other apps requires macOS 14.2 or later.")
                     .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-        }.padding(.vertical, 12)
+            Divider()
+            Button(action: connect) {
+                HStack {
+                    Text("Connection settings")
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+        .toggleStyle(.switch).controlSize(.small)
+        .padding(16).frame(width: 300)
     }
 }
 
@@ -201,6 +226,11 @@ private struct PairingView: View {
         window.title = "Audio Notifications"
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: ListenerCard(listener: listener))
+        let settings = NSTitlebarAccessoryViewController()
+        settings.layoutAttribute = .right
+        settings.view = NSHostingView(rootView: SettingsButton(listener: listener))
+        settings.view.setFrameSize(settings.view.fittingSize)
+        window.addTitlebarAccessoryViewController(settings)
         window.center()
         window.setFrameAutosaveName("AudioNotificationsWindow")
         edgeTab = EdgeTab(window: window, listener: listener)

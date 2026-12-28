@@ -159,7 +159,7 @@ import QuartzCore
                 self.laptop.setAccessibilityLabel(action)
                 self.button.paused = paused
                 self.button.macOnly = macOnly && credentials != nil
-                self.strip.color = paused ? .systemOrange : self.button.macOnly ? TabButton.blue : TabButton.mint
+                self.strip.color = paused ? .systemOrange : self.button.macOnly ? TabArtwork.blue : TabArtwork.mint
             }
         playbackObservation = listener.playback.sink { [weak self] playing in
             guard let self else { return }
@@ -496,8 +496,6 @@ import QuartzCore
 }
 
 private class TabButton: NSButton {
-    static let mint = NSColor(srgbRed: 0.38, green: 0.95, blue: 0.87, alpha: 1)
-    static let blue = NSColor(srgbRed: 0.32, green: 0.70, blue: 1, alpha: 1)
     static let teal = NSColor(srgbRed: 0.025, green: 0.36, blue: 0.38, alpha: 1)
     var selected = false {
         didSet { needsDisplay = true }
@@ -513,7 +511,7 @@ private class TabButton: NSButton {
         // Extend beyond the right edge to leave just the two left corners rounded.
         let shape = NSBezierPath(roundedRect: NSRect(x: 0.5, y: 0.5, width: bounds.width + 10,
                                                      height: bounds.height - 1), xRadius: 10, yRadius: 10)
-        let idle = selected ? NSColor.systemBlue : NSColor(srgbRed: 0.05, green: 0.125, blue: 0.185, alpha: 0.94)
+        let idle = selected ? NSColor.systemBlue : TabArtwork.idle
         (idle.blended(withFraction: hoverAmount, of: Self.teal) ?? idle).setFill()
         shape.fill()
         NSColor.white.withAlphaComponent(0.22 + 0.34 * hoverAmount).setStroke()
@@ -570,7 +568,7 @@ private class HoverButton: TabButton {
 private final class StripButton: HoverButton {
     static let idleWidth: CGFloat = 4
     static let hoverWidth: CGFloat = 14
-    var color = TabButton.mint {
+    var color = TabArtwork.mint {
         didSet { needsDisplay = true }
     }
 
@@ -598,7 +596,20 @@ private final class WaveformButton: HoverButton {
         didSet { needsDisplay = true }
     }
 
-    private func drawLaptop(around center: NSPoint) {
+    override func draw(_ dirtyRect: NSRect) {
+        drawTab(hoverAmount: hoverAmount)
+        TabArtwork.drawWaveform(in: bounds, macOnly: macOnly, paused: paused,
+                                hoverAmount: hoverAmount, highlighted: isHighlighted)
+    }
+}
+
+/// Shared by the screen-edge tab and the window's status tile.
+enum TabArtwork {
+    static let mint = NSColor(srgbRed: 0.38, green: 0.95, blue: 0.87, alpha: 1)
+    static let blue = NSColor(srgbRed: 0.32, green: 0.70, blue: 1, alpha: 1)
+    static let idle = NSColor(srgbRed: 0.05, green: 0.125, blue: 0.185, alpha: 0.94)
+
+    private static func drawLaptop(around center: NSPoint) {
         Self.blue.setStroke()
         let screen = NSRect(x: center.x - 8.4, y: center.y - 7.25, width: 16.8, height: 14.5)
         let frame = NSBezierPath(roundedRect: screen, xRadius: 2, yRadius: 2)
@@ -613,8 +624,8 @@ private final class WaveformButton: HoverButton {
         base.stroke()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        drawTab(hoverAmount: hoverAmount)
+    static func drawWaveform(in bounds: NSRect, macOnly: Bool, paused: Bool,
+                             hoverAmount: CGFloat = 0, highlighted: Bool = false) {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         if macOnly {
@@ -636,7 +647,7 @@ private final class WaveformButton: HoverButton {
             wave.move(to: NSPoint(x: x, y: bounds.midY - halfHeight))
             wave.line(to: NSPoint(x: x, y: bounds.midY + halfHeight))
         }
-        (paused ? NSColor.systemOrange : isHighlighted ? .white : Self.mint).setStroke()
+        (paused ? NSColor.systemOrange : highlighted ? .white : Self.mint).setStroke()
         wave.stroke()
 
         if paused {

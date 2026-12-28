@@ -31,7 +31,7 @@ pairing helper below. Mac history is stored per device ID, so copy the old
 
 ## Mac only and automatic handoff
 
-In macOS 1.2.0 the **Mac only** switch is on by default. Change it in the main window or hover over the right-edge waveform and click the laptop below the speaker. Blue means enabled. Leave the Android listener running.
+On macOS, **Mac only** is on by default. Click the laptop in the upper right of the window or hover over the right-edge waveform and click the laptop below the speaker. Blue means enabled. Leave the Android listener running.
 
 | State when a broadcast arrives | Mac | Android |
 |---|---|---|
@@ -39,7 +39,7 @@ In macOS 1.2.0 the **Mac only** switch is on by default. Change it in the main w
 | Unlocked, Mac only off | Speaks | Speaks |
 | Mac locked, paused, asleep or disconnected | History | Speaks |
 
-Unlocking restores the saved switch. Each message keeps its original route, including on reconnect. Both apps save history and support manual replay. An explicit device target bypasses this routing. Quitting the Mac app still disables automatic skill sends. Keep it open when leaving the desk.
+Unlocking restores the saved preference. Each message keeps its original route, including on reconnect. Both apps save history and support manual replay. An explicit device target bypasses this routing. Quitting the Mac app still disables automatic skill sends. Keep it open when leaving the desk.
 
 Press **Command-Option-Shift-M** anywhere while the Mac app is running to stop playback and skip this Mac's queue. The server includes `createdAt` (Unix milliseconds) in each message frame. The Mac saves messages created through the keypress to history and acknowledges them as `silent`. Other devices and future messages keep their normal routing.
 

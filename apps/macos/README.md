@@ -100,7 +100,7 @@ audio-notifications --help
 | `replay latest` / `replay ID` / `stop-replay` | Play or stop a saved message |
 
 Commands print JSON on success. Errors go to stderr with a nonzero exit code.
-Only `start` opens a closed app. The three switches and the edge tab can also
+Only `start` opens a closed app. Routing, voice, muting and the edge tab can also
 be set while closed. Pause ends on the next launch. `listening` means the
 listener is enabled, while `connected` means the server has confirmed the
 connection. `mode` reports the local routing choice when connected.
@@ -129,13 +129,13 @@ requires a Mac desktop login. The command interface works with the server offlin
    That tells the GUI the request is complete while leaving the reply path open.
 4. The GUI reads the request on a background queue. On the main actor,
    [the command handler](Sources/Control.swift) sets the same
-   [`Listener.macOnly` property](Sources/Listener.swift) as the window switch.
+   [`Listener.macOnly` property](Sources/Listener.swift) as the **Mac only** button.
    SwiftUI observes the change, and the property's `didSet` saves the preference
    and publishes the new routing mode when connected.
 5. The GUI returns a snapshot over the socket. The client prints it and exits.
    To see the shared state, open the window, run `audio-notifications status`,
-   change a switch in the window, and run the command again. The PID stays
-   the same. Changing the switch back from the CLI updates the window too.
+   click **Mac only**, and run the command again. The PID stays the same.
+   Changing the preference back from the CLI updates the window too.
 
 ## Automatic agent notifications
 
@@ -150,8 +150,8 @@ the right edge of the primary display. Hover over the waveform to reveal the spe
 apps. The crossed-out speaker stays the same and turns blue when listening is paused.
 The paused waveform is orange with a white diagonal slash.
 When **Mac only** is on, a blue laptop frame surrounds the waveform even while
-paused, and the laptop button below the speaker turns blue. The same switch
-appears next to Kokoro in the main window. The preference persists across launches.
+paused, and the laptop button below the speaker turns blue. The preference
+persists across launches.
 Click the waveform itself to bring the listener forward, including when
 minimized or hidden. The tab slides away when the app is active.
 
@@ -173,12 +173,18 @@ Reduce Motion disables the slide.
 
 ## Controls and behavior
 
+The upper right of the window shows the same icons as the edge tab, with
+labels underneath. Hover over **Status** for the connection, message count
+and last playback voice. **Pause** changes to **Resume** when paused. The
+**Mac only** button turns blue when enabled. **Skip** appears to the left
+of **Status** during speech or replay and also skips queued notifications.
+
 - Press **Command-Option-Shift-M** from any app to stop playback or replay and
   skip all notifications already queued for this Mac. Skipped messages stay in
   history. The shortcut leaves listening and routing unchanged, so new messages
   play normally. You can also choose **Skip Current and Queued Notifications**
   from the Audio Notifications menu.
-- **Pause listening / Resume listening** stops or resumes the listener. Command-Shift-P
+- **Pause / Resume** stops or resumes the listener. Command-Shift-P
   does the same. Every launch starts listening.
 - On macOS 14.2 or newer, when another app uses an audio input, new alerts
   and replays wait and current speech pauses. Playback resumes about half a
@@ -187,9 +193,9 @@ Reduce Motion disables the slide.
   cannot resume a paused utterance, it starts again. Audio Notifications
   reads Core Audio activity flags without accessing microphone samples.
   This works independently of **Mute other apps while speaking**.
-- **Kokoro** enables the server voice; turn it off to use macOS speech directly.
-- The sliders button opens connection settings. **Cancel** or the close button
-  returns to notifications without changing the pairing.
+- Click the sliders in the title bar for playback settings. Turn off **Use Kokoro**
+  to use macOS speech directly. Choose **Connection settings** to pair again
+  or **Cancel** in the pairing sheet to keep the current pairing.
 - The title-bar close button, Dock Quit, or Command-Q stops playback and quits.
 - History starts in **Project** on each launch. Use the picker beside search to switch
   to **Thread** or **Arrival**. Project and thread groups show the most recently
@@ -237,8 +243,8 @@ or unplayable. Replays never request a new recording from the server.
 
 ## Mute other apps while speaking
 
-On macOS 14.2 or newer, switch on **Mute other apps while speaking** at the bottom
-of the window. Allow system audio recording if prompted. This is opt-in because
+On macOS 14.2 or newer, click the sliders in the title bar and turn on
+**Mute other apps while speaking**. Allow system audio recording if prompted. This is opt-in because
 [Core Audio process taps](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps)
 use the system audio capture permission. The private tap excludes this app and
 discards other apps’ audio immediately. It never saves or transmits that audio.
@@ -255,7 +261,7 @@ npm run test:macos
 ```
 
 The marker test uses Python 3 and a temporary directory. In a Mac login session,
-run `npm run test:macos -- --ui` to also exercise the tab with a blank test window.
+run `npm run test:macos -- --ui` to also exercise the tab and labeled window controls.
 
 Tests compile the actual Swift listener and run it against an isolated instance of
 the existing server and a mock Kokoro worker. Controlled speech output verifies

@@ -1,6 +1,7 @@
 import AppKit
+import SwiftUI
 
-// Run in a Mac login session. This uses a blank test window and no pairing.
+// Run in a Mac login session. This uses a test window and no real pairing.
 @main struct EdgeTabTests {
     @MainActor static func main() {
         let app = NSApplication.shared
@@ -328,6 +329,38 @@ import AppKit
         precondition(tab.minimized && !tab.isVisible)
         tab.setMinimized(false)
         precondition(!tab.minimized && !tab.isVisible)
+        // Exercise the same listener through the window's labeled SwiftUI controls.
+        let controls = NSHostingView(rootView: ListenerControls(listener: listener))
+        window.contentView = controls
+        wait(0.2)
+        func tile(_ label: String) -> AnyObject? {
+            controls.accessibilityChildren()?.first {
+                ($0 as AnyObject).accessibilityLabel?() == label
+            } as AnyObject?
+        }
+        func press(_ label: String) {
+            precondition(tile(label)?.accessibilityPerformPress?() == true, "Missing button: \(label)")
+            wait(0.2)
+        }
+        let skipLabel = "Skip current and queued notifications"
+        precondition(tile("Status") != nil && tile(skipLabel) == nil)
+        press("Pause listening")
+        precondition(!listener.listening && speaker.toolTip == "Resume listening")
+        press("Resume listening")
+        precondition(listener.listening)
+        press("Mac only")
+        precondition(!listener.macOnly && laptop.toolTip == "Turn on Mac only")
+        listener.replay(record)
+        wait(0.25)
+        precondition(tile(skipLabel) != nil)
+        speech.pause()
+        wait(0.2)
+        precondition(tile(skipLabel) == nil)
+        speech.resume()
+        wait(0.2)
+        press(skipLabel)
+        precondition(listener.replayID == nil && tile(skipLabel) == nil && listener.listening && !listener.macOnly)
+        print("PASS: window status, pause/resume, Mac only and playback-only skip")
         listener.stop()
         window.orderOut(nil)
         print("PASS: tab geometry, hover drawer, pause/resume without focus, system hand cursor while inactive, rapid reversal, minimize and restore, and click to show listener")
