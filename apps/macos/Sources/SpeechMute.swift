@@ -46,37 +46,50 @@ import Foundation
 }
 
 enum MicrophoneActivity {
-    // Core Audio includes background helpers and inputs other than the default mic.
-    // Read only activity flags, without opening a device or receiving samples.
+    // Read only Core Audio metadata, without opening a device or receiving samples.
     static func isInUse() async -> Bool {
         guard #available(macOS 14.2, *) else { return false }
         let system = AudioObjectID(kAudioObjectSystemObject)
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
-                                                 mScope: kAudioObjectPropertyScopeGlobal,
+        let processes = objects(system, kAudioHardwarePropertyProcessObjectList,
+                                scope: kAudioObjectPropertyScopeGlobal)
+        return hasExternalInput(
+            processes, excluding: audioProcess(for: getpid()),
+            isRecording: { flag($0, kAudioProcessPropertyIsRunningInput) },
+            inputDevices: { objects($0, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeInput) },
+            isRunning: { flag($0, kAudioDevicePropertyDeviceIsRunningSomewhere) }
+        )
+    }
+
+    // Ignore our own mute tap. A helper can report running input with no device,
+    // so only count a running device on that same process's input list.
+    static func hasExternalInput(_ processes: [AudioObjectID], excluding own: AudioObjectID?,
+                                 isRecording: (AudioObjectID) -> Bool,
+                                 inputDevices: (AudioObjectID) -> [AudioObjectID],
+                                 isRunning: (AudioObjectID) -> Bool) -> Bool {
+        processes.contains { process in
+            process != own && isRecording(process) && inputDevices(process).contains(where: isRunning)
+        }
+    }
+
+    private static func objects(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                                scope: AudioObjectPropertyScope) -> [AudioObjectID] {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope,
                                                  mElement: kAudioObjectPropertyElementMain)
         var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return false }
+        guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
         let stride = MemoryLayout<AudioObjectID>.stride
-        var processes = [AudioObjectID](repeating: 0, count: Int(size) / stride)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes) == noErr else { return false }
-        return hasExternalInput(processes.prefix(Int(size) / stride), excluding: audioProcess(for: getpid()),
-                                isRecording: isRunningInput)
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / stride)
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &ids) == noErr else { return [] }
+        return Array(ids.prefix(Int(size) / stride))
     }
 
-    // Our own "Mute other apps" tap can appear as an active input.
-    static func hasExternalInput(_ processes: ArraySlice<AudioObjectID>, excluding own: AudioObjectID?,
-                                 isRecording: (AudioObjectID) -> Bool) -> Bool {
-        processes.contains { $0 != own && isRecording($0) }
-    }
-
-    @available(macOS 14.2, *)
-    private static func isRunningInput(_ process: AudioObjectID) -> Bool {
+    private static func flag(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> Bool {
         var running: UInt32 = 0
         var size = UInt32(MemoryLayout.size(ofValue: running))
-        var address = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyIsRunningInput,
+        var address = AudioObjectPropertyAddress(mSelector: selector,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
-        return AudioObjectGetPropertyData(process, &address, 0, nil, &size, &running) == noErr && running != 0
+        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &running) == noErr && running != 0
     }
 }
 

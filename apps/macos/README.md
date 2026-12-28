@@ -191,7 +191,9 @@ of **Status** during speech or replay and also skips queued notifications.
   second after the last input stops. An app that keeps its microphone open
   can hold alerts even when muted. Expired alerts stay in history. If macOS
   cannot resume a paused utterance, it starts again. Audio Notifications
-  reads Core Audio activity flags without accessing microphone samples.
+  checks that the app reports active input and has a running device on its
+  input list. Background helpers reporting input without a device no longer
+  hold up speech. This check reads Core Audio metadata only.
   This works independently of **Mute other apps while speaking**.
 - Click the sliders in the title bar for playback settings. Turn off **Use Kokoro**
   to use macOS speech directly. Choose **Connection settings** to pair again

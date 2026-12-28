@@ -138,20 +138,27 @@ import SQLite3
         let credentials = try await API().pair(url: url, code: code, name: "Mac integration test")
         let settings = UserDefaults(suiteName: "audio-macos-tests-\(UUID().uuidString)")!
         let speech = FakeSpeech()
-        let processes: ArraySlice<UInt32> = [10, 20, 30]
-        var recording: Set<UInt32> = [10]
+        // Our mute tap (10) and a helper reporting input with no device (15)
+        // stay active throughout playback, even while the actual mics are idle.
+        let processes: [UInt32] = [10, 15, 20, 30]
+        let inputs: [UInt32: [UInt32]] = [10: [100], 15: [], 20: [200, 201], 30: [300]]
+        var runningDevices: Set<UInt32> = [100, 300]
+        var recording: Set<UInt32> = [10, 15]
         func externalInput() -> Bool {
-            MicrophoneActivity.hasExternalInput(processes, excluding: 10, isRecording: recording.contains)
+            MicrophoneActivity.hasExternalInput(processes, excluding: 10, isRecording: recording.contains,
+                                                inputDevices: { inputs[$0] ?? [] }, isRunning: runningDevices.contains)
         }
         assert(!externalInput())
         recording.insert(20)
+        assert(!externalInput(), "An unrelated running device must not confirm an idle input")
+        runningDevices.insert(201)
         assert(externalInput())
         recording.insert(30)
         recording.remove(20)
         assert(externalInput())
-        recording.removeAll()
+        recording.remove(30)
         assert(!externalInput())
-        print("PASS: ignore our own tap and wait for the last external input to stop")
+        print("PASS: ignore our tap, device-less helpers and idle inputs, and detect any running input on a recording process")
 
         var listener = Listener(credentials: credentials, output: speech, receiptDirectory: root, defaults: settings,
                                 isMicrophoneInUse: externalInput)
