@@ -3,6 +3,7 @@ import SwiftUI
 struct ListenerControls: View {
     @ObservedObject var listener: Listener
     @State private var playing = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 6) {
@@ -16,7 +17,7 @@ struct ListenerControls: View {
                 .help("Skip current and queued notifications (⌥⇧⌘M)")
             }
 
-            tile("Status") {
+            tile("Status", button: false) {
                 Image(nsImage: waveform)
             }
             .accessibilityElement(children: .ignore)
@@ -55,22 +56,27 @@ struct ListenerControls: View {
     }
 
     private var waveform: NSImage {
-        let paused = !listener.listening, macOnly = listener.macOnly
+        let paused = !listener.listening, macOnly = listener.macOnly, light = colorScheme == .light
         return NSImage(size: NSSize(width: 26, height: 26), flipped: true) { bounds in
-            TabArtwork.drawWaveform(in: bounds, macOnly: macOnly, paused: paused)
+            TabArtwork.drawWaveform(in: bounds, macOnly: macOnly, paused: paused, lightBackground: light)
             return true
         }
     }
 
-    private func tile(_ title: String, selected: Bool = false, @ViewBuilder icon: () -> some View) -> some View {
+    private func tile(_ title: String, selected: Bool = false, button: Bool = true,
+                      @ViewBuilder icon: () -> some View) -> some View {
         VStack(spacing: 4) {
             icon()
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 46, height: 32)
-                .background(Color(nsColor: selected ? .systemBlue : TabArtwork.idle),
-                            in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.22)))
+                .background {
+                    if button {
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(Color(nsColor: selected ? .systemBlue : TabArtwork.idle))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.22)))
+                    }
+                }
             Text(title).font(.system(size: 11, weight: .medium))
         }
         .frame(width: 52)

@@ -609,8 +609,8 @@ enum TabArtwork {
     static let blue = NSColor(srgbRed: 0.32, green: 0.70, blue: 1, alpha: 1)
     static let idle = NSColor(srgbRed: 0.05, green: 0.125, blue: 0.185, alpha: 0.94)
 
-    private static func drawLaptop(around center: NSPoint) {
-        Self.blue.setStroke()
+    private static func drawLaptop(around center: NSPoint, color: NSColor) {
+        color.setStroke()
         let screen = NSRect(x: center.x - 8.4, y: center.y - 7.25, width: 16.8, height: 14.5)
         let frame = NSBezierPath(roundedRect: screen, xRadius: 2, yRadius: 2)
         frame.lineWidth = 1.5
@@ -625,12 +625,12 @@ enum TabArtwork {
     }
 
     static func drawWaveform(in bounds: NSRect, macOnly: Bool, paused: Bool,
-                             hoverAmount: CGFloat = 0, highlighted: Bool = false) {
+                             hoverAmount: CGFloat = 0, highlighted: Bool = false, lightBackground: Bool = false) {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         if macOnly {
             let center = NSPoint(x: bounds.midX, y: bounds.midY - 0.35)
-            drawLaptop(around: center)
+            drawLaptop(around: center, color: lightBackground ? .systemBlue : blue)
             // Keep the waveform and slash inside the screen as the bars grow on hover.
             let transform = NSAffineTransform()
             transform.translateX(by: center.x, yBy: center.y)
@@ -647,7 +647,8 @@ enum TabArtwork {
             wave.move(to: NSPoint(x: x, y: bounds.midY - halfHeight))
             wave.line(to: NSPoint(x: x, y: bounds.midY + halfHeight))
         }
-        (paused ? NSColor.systemOrange : highlighted ? .white : Self.mint).setStroke()
+        let listeningColor = lightBackground ? NSColor(srgbRed: 0.02, green: 0.47, blue: 0.43, alpha: 1) : mint
+        (paused ? NSColor.systemOrange : highlighted ? .white : listeningColor).setStroke()
         wave.stroke()
 
         if paused {
@@ -656,7 +657,7 @@ enum TabArtwork {
             slash.lineCapStyle = .round
             slash.move(to: NSPoint(x: bounds.midX - 7, y: bounds.midY - 7))
             slash.line(to: NSPoint(x: bounds.midX + 7, y: bounds.midY + 7))
-            NSColor.white.setStroke()
+            (lightBackground ? NSColor.black : .white).setStroke()
             slash.stroke()
         }
     }
