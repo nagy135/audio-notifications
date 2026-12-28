@@ -195,7 +195,7 @@ private struct PairingView: View {
     private var edgeTab: EdgeTab?
     private var listener: Listener!
     private var window: NSWindow!
-    private var resumeAfterSleep = false
+    private var listeningBeforeSleep: Bool?
     private static let skipKey = EventHotKeyID(signature: 0x414E4F54, id: 1) // ANOT
     private var skipHotKey: EventHotKeyRef?
     private var skipHandler: EventHandlerRef?
@@ -282,16 +282,17 @@ private struct PairingView: View {
     }
 
     @objc private func willSleep() {
-        resumeAfterSleep = listener.listening
-        if resumeAfterSleep { listener.stop() } else { listener.stopReplay() }
+        if listener.maintainingConnection {
+            listeningBeforeSleep = listener.listening
+            listener.stop()
+        } else { listener.stopReplay() }
     }
 
     @objc private func wokeUp() {
         refreshLockState()
-        guard resumeAfterSleep || listener.listening else { return }
-        resumeAfterSleep = false
-        listener.stop()
-        listener.start()
+        guard let resume = listeningBeforeSleep else { return }
+        listeningBeforeSleep = nil
+        if resume { listener.start() } else { listener.connect() }
     }
 
     @objc private func skipQueue() {

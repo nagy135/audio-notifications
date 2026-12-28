@@ -1,4 +1,4 @@
-import { requireNativeModule } from 'expo';
+import { NativeModule, requireNativeModule } from 'expo';
 export type HistoryMessage = {
   seq: number; id: string; receivedAt: number; text: string;
   threadId: string | null; threadTitle: string | null;
@@ -20,7 +20,11 @@ export type KokoroCatalogue = {
   enabled: boolean; available: boolean;
   voices: { id: string; name: string; description: string }[];
 };
-export default requireNativeModule<{
+export type PlaybackState = { revision: string; paused: boolean; macOnly: boolean; locked: boolean };
+export type PlaybackControl = 'paused' | 'macOnly';
+declare class AudioListenerModule extends NativeModule<{ onPlaybackChange: () => void }> {
+  playback(): PlaybackState | null;
+  setPlayback(control: PlaybackControl, value: boolean, revision: string): Promise<void>;
   kokoroVoices(): Promise<KokoroCatalogue>;
   setKokoroVoice(voice: string): void;
   setUseKokoro(enabled: boolean): void;
@@ -34,4 +38,5 @@ export default requireNativeModule<{
   pair(url: string, code: string): Promise<void>;
   start(): void; stop(): void; testSpeech(): void;
   batterySettings(): void; speechSettings(): void;
-}>('AudioListener');
+}
+export default requireNativeModule<AudioListenerModule>('AudioListener');

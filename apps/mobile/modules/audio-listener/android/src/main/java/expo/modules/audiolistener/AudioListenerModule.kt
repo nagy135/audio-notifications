@@ -24,6 +24,15 @@ class AudioListenerModule : Module() {
   private fun voices() = voiceDiscovery ?: VoiceDiscovery(context.applicationContext).also { voiceDiscovery = it }
   override fun definition() = ModuleDefinition {
     Name("AudioListener")
+    Events("onPlaybackChange")
+    OnStartObserving {
+      MacPlayback.notify = { sendEvent("onPlaybackChange", emptyMap<String, Any>()) }
+    }
+    OnStopObserving { MacPlayback.notify = null }
+    Function("playback") { MacPlayback.state }
+    AsyncFunction("setPlayback") { control: String, value: Boolean, revision: String ->
+      MacPlayback.request(control, value, revision)
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("voices") { promise: Promise -> voices().load(promise) }.runOnQueue(Queues.MAIN)
     AsyncFunction("setVoice") { engineId: String, name: String -> voices().select(engineId, name) }.runOnQueue(Queues.MAIN)
     AsyncFunction("kokoroVoices") {
@@ -50,7 +59,7 @@ class AudioListenerModule : Module() {
       Store.prefs(context).edit().putString("kokoroVoice", voice).commit()
     }
     Function("setUseKokoro") { enabled: Boolean -> Store.prefs(context).edit().putBoolean("useKokoro", enabled).commit() }
-    OnDestroy { Handler(Looper.getMainLooper()).post { MessageReplay.stop(); voiceDiscovery?.destroy(); voiceDiscovery = null } }
+    OnDestroy { MacPlayback.notify = null; Handler(Looper.getMainLooper()).post { MessageReplay.stop(); voiceDiscovery?.destroy(); voiceDiscovery = null } }
     AsyncFunction("replay") { id: String, text: String, promise: Promise ->
       MessageReplay.play(context, id, text, promise)
     }.runOnQueue(Queues.MAIN)

@@ -25,12 +25,38 @@ import Foundation
     var locked = false {
         didSet { if locked != oldValue { publishMode() } }
     }
-    var mode: String { locked ? "away" : macOnly ? "mac-only" : "both" }
+    var connected: Bool { connection == "Listening" || connection == "Paused" }
+    var mode: String { !listening || locked ? "away" : macOnly ? "mac-only" : "both" }
+
+    private var revision = UUID()
+
+    private struct PlaybackCommand: Decodable {
+        let revision: UUID
+        let control: String
+        let value: Bool
+    }
+
+    private func apply(_ command: PlaybackCommand) {
+        // The socket may have carried a local edit since the phone last saw us.
+        guard command.revision == revision else { publishMode(); return }
+        switch command.control {
+        case "paused" where command.value == listening:
+            if command.value { pause() } else { start() }
+        case "macOnly" where command.value != macOnly: macOnly = command.value
+        default: publishMode()
+        }
+    }
 
     private func publishMode() {
-        guard let ws = socket, connection == "Listening" else { return }
+        guard let ws = socket, connected else { return }
+        revision = UUID()
+        let frame: [String: Any] = [
+            "type": "mode", "mode": mode, "revision": revision.uuidString,
+            "paused": !listening, "macOnly": macOnly, "locked": locked
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: frame) else { return }
         // URLSession queues these frames in order, even during playback.
-        ws.send(.string(#"{"type":"mode","mode":"\#(mode)"}"#)) { error in
+        ws.send(.string(String(decoding: data, as: UTF8.self))) { error in
             if error != nil { ws.cancel(with: .goingAway, reason: nil) }
         }
     }
@@ -107,7 +133,7 @@ import Foundation
     }
 
     func toggleListening() {
-        if listening { stop() } else { start() }
+        if listening { pause() } else { start() }
     }
 
     func skipQueue() async {
@@ -130,9 +156,26 @@ import Foundation
                        error: saved ? nil : "Could not save history")
     }
 
+    func pause() {
+        guard listening else { return }
+        listening = false
+        cancelPlayback()
+        if connected { connection = "Paused" }
+        publishMode()
+    }
+
     func start() {
         guard credentials != nil, !listening else { return }
         listening = true
+        if connected { connection = "Listening" }
+        if networkTask != nil { publishMode(); return }
+        connect()
+    }
+
+    var maintainingConnection: Bool { networkTask != nil }
+
+    func connect() {
+        guard credentials != nil, networkTask == nil else { return }
         connection = "Connecting…"
         error = ""
         networkTask = Task { await connectLoop() }
@@ -145,12 +188,12 @@ import Foundation
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
         cancelPlayback()
-        connection = credentials == nil ? "Not paired" : "Paused"
+        connection = credentials == nil ? "Not paired" : "Stopped"
     }
 
     private func connectLoop() async {
         var retry: Double = 1
-        while !Task.isCancelled, listening, let credentials {
+        while !Task.isCancelled, let credentials {
             var current: URLSessionWebSocketTask?
             var heartbeat: Task<Void, Never>?
             do {
@@ -160,8 +203,8 @@ import Foundation
                 components.path = "/v1/listen"
                 var request = URLRequest(url: components.url!)
                 request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
-                let initialMode = mode
-                request.setValue(initialMode, forHTTPHeaderField: "X-Audio-Mode")
+                request.setValue(mode, forHTTPHeaderField: "X-Audio-Mode")
+                if !listening { request.setValue("true", forHTTPHeaderField: "X-Audio-Paused") }
                 request.timeoutInterval = 15
                 let ws = api.session.webSocketTask(with: request)
                 ws.maximumMessageSize = 16 * 1024
@@ -186,7 +229,7 @@ import Foundation
                 }
                 while !Task.isCancelled {
                     let frame = try await ws.receive()
-                    guard socket === ws, listening else { break }
+                    guard socket === ws else { break }
                     let data: Data
                     switch frame {
                     case .string(let text): data = Data(text.utf8)
@@ -196,9 +239,13 @@ import Foundation
                     struct Envelope: Decodable { let type: String }
                     let envelope = try JSONDecoder().decode(Envelope.self, from: data)
                     if envelope.type == "ready" {
-                        connection = "Listening"
-                        if mode != initialMode { publishMode() }
+                        connection = listening ? "Listening" : "Paused"
+                        publishMode()
                         retry = 1
+                    } else if envelope.type == "set-playback" {
+                        if let command = try? JSONDecoder().decode(PlaybackCommand.self, from: data) {
+                            apply(command)
+                        }
                     } else if envelope.type == "message" {
                         let message = try JSONDecoder().decode(IncomingMessage.self, from: data)
                         guard !message.id.isEmpty, !message.text.isEmpty, message.text.count <= 2000,
@@ -207,7 +254,7 @@ import Foundation
                     }
                 }
             } catch {
-                guard !Task.isCancelled, listening, socket === current else {
+                guard !Task.isCancelled, socket === current else {
                     heartbeat?.cancel()
                     return
                 }
@@ -215,6 +262,7 @@ import Foundation
                 let httpStatus = (current?.response as? HTTPURLResponse)?.statusCode
                 if httpStatus == 401 || code == 4001 || code == 4000 {
                     listening = false
+                    networkTask = nil
                     connection = code == 4000 ? "Connected elsewhere" : "Pair again"
                     self.error = code == 4000 ? "Another listener replaced this connection. Quit it before resuming." : "Device pairing was revoked. Enter a new pairing code."
                 } else {
@@ -224,7 +272,7 @@ import Foundation
             heartbeat?.cancel()
             current?.cancel(with: .goingAway, reason: nil)
             if socket === current { socket = nil }
-            guard listening, !Task.isCancelled else { return }
+            guard !Task.isCancelled, networkTask != nil else { return }
             do { try await Task.sleep(nanoseconds: UInt64(retry * 1_000_000_000)) } catch { return }
             retry = min(retry * 2, 30)
         }
@@ -249,6 +297,8 @@ import Foundation
                                    error: saved ? nil : "Could not save history"), socket: socket)
             return
         }
+        // An audible frame can cross the pause request. It stays queued on the server.
+        guard listening else { return }
         stopReplay()
         active = message
         watchPlayback(message)

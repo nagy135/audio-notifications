@@ -7,7 +7,13 @@ const DELIVERY_TIMEOUT_MS = 180_000;
 const MAC_MODES = new Set(['mac-only', 'both', 'away']);
 const ACK_STATUSES = new Set(['spoken', 'silent', 'failed', 'expired']);
 
-export function createDeliveryService({ db, now, rateLimiter, logger }) {
+export function createDeliveryService({
+  db,
+  now,
+  rateLimiter,
+  logger,
+  playback,
+}) {
   const clients = new Map();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   const attempts = new WeakMap();
@@ -54,13 +60,13 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
       JOIN deliveries d ON d.message_id=m.id
       LEFT JOIN message_threads t ON t.message_id=m.id
       LEFT JOIN message_projects p ON p.message_id=m.id
-      WHERE d.device_id=? AND d.status='queued' AND (d.silent=0 OR ?)
+      WHERE d.device_id=? AND d.status='queued' AND (d.silent=0 OR ?) AND (d.silent=1 OR ?)
       ORDER BY m.created_at,m.rowid LIMIT 1
     `,
       )
       // An older listener would read a history copy aloud. Skip those rows
       // until an upgraded listener connects, without blocking normal speech.
-      .get(deviceId, ws.mode ? 1 : 0);
+      .get(deviceId, ws.mode ? 1 : 0, ws.paused ? 0 : 1);
     if (!message) return;
 
     ws.inflight = message.id;
@@ -86,18 +92,90 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
     }, DELIVERY_TIMEOUT_MS);
   }
 
-  function acknowledge(deviceId, ws, raw) {
+  // Only the two configured device tokens participate. A mode header alone
+  // is never authority to control another device or see its lock state.
+  function sendPlayback() {
+    const phone = clients.get(playback.phone);
+    if (!phone?.controls || phone.readyState !== WebSocket.OPEN) return;
+    const mac = clients.get(playback.mac);
+    const state = mac?.readyState === WebSocket.OPEN && mac.playback;
+    phone.send(
+      JSON.stringify({
+        type: 'playback-state',
+        online: Boolean(state),
+        ...state,
+      }),
+    );
+  }
+
+  function setPlayback(deviceId, ws, frame) {
+    if (
+      deviceId !== playback.phone ||
+      !ws.controls ||
+      ws.readyState !== WebSocket.OPEN
+    )
+      return;
+    const mac = clients.get(playback.mac);
+    if (
+      mac?.readyState !== WebSocket.OPEN ||
+      !mac.playback ||
+      frame.revision !== mac.playback.revision ||
+      !['paused', 'macOnly'].includes(frame.control) ||
+      typeof frame.value !== 'boolean'
+    ) {
+      sendPlayback();
+      return;
+    }
+    const { revision, control, value } = frame;
+    mac.send(
+      JSON.stringify({ type: 'set-playback', revision, control, value }),
+    );
+  }
+
+  function updateMode(deviceId, ws, frame) {
+    const paused = frame.paused === true;
+    ws.mode = paused ? 'away' : frame.mode;
+    if (deviceId === playback.mac) {
+      const { revision, macOnly, locked } = frame;
+      ws.playback =
+        typeof revision === 'string' &&
+        revision.length === 36 &&
+        typeof macOnly === 'boolean' &&
+        typeof locked === 'boolean' &&
+        typeof frame.paused === 'boolean'
+          ? { revision, macOnly, locked, paused }
+          : null;
+      sendPlayback();
+    }
+    if (paused !== ws.paused) {
+      ws.paused = paused;
+      // Pause cancels speech on the Mac. Leave the audible row queued
+      // until resume or expiry, but keep delivering silent history.
+      if (paused && ws.inflight && !ws.silent) {
+        clearTimeout(ws.deliveryTimer);
+        ws.inflight = null;
+      }
+      pump(deviceId);
+    }
+  }
+
+  function receive(deviceId, ws, raw) {
     try {
       if (clients.get(deviceId) !== ws) return;
-      const ack = JSON.parse(raw.toString());
-      if (
-        ack.type === 'mode' &&
-        MAC_MODES.has(ws.mode) &&
-        MAC_MODES.has(ack.mode)
-      ) {
-        ws.mode = ack.mode;
+      const frame = JSON.parse(raw.toString());
+      if (frame.type === 'set-playback') {
+        setPlayback(deviceId, ws, frame);
         return;
       }
+      if (
+        frame.type === 'mode' &&
+        MAC_MODES.has(ws.mode) &&
+        MAC_MODES.has(frame.mode)
+      ) {
+        updateMode(deviceId, ws, frame);
+        return;
+      }
+      const ack = frame;
       if (
         ack.type !== 'ack' ||
         !ws.inflight ||
@@ -125,17 +203,21 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
       ws.inflight = null;
       pump(deviceId);
     } catch {
-      ws.close(1008, 'Invalid acknowledgement');
+      ws.close(1008, 'Invalid listener frame');
     }
   }
 
-  function connect(deviceId, ws, context, mode) {
+  function connect(deviceId, ws, context, headers) {
+    const mode = headers['x-audio-mode'];
+    const paused = headers['x-audio-paused'] === 'true';
     // Persist identity so broadcasts sent during sleep or pause stay silent
     // on this Mac. Exclusivity only lives on a connected WebSocket.
     if (MAC_MODES.has(mode)) {
       db.prepare('INSERT OR IGNORE INTO mac_listeners VALUES(?)').run(deviceId);
-      ws.mode = mode;
+      ws.paused = paused;
+      ws.mode = paused ? 'away' : mode;
     } else if (mode === 'android') {
+      ws.controls = headers['x-audio-controls'] === '1';
       ws.mode = mode;
     }
     const previous = clients.get(deviceId);
@@ -165,10 +247,15 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
         durationMs: Math.max(0, now() - connectedAt),
       });
       clearTimeout(ws.deliveryTimer);
-      if (clients.get(deviceId) === ws) clients.delete(deviceId);
+      if (clients.get(deviceId) === ws) {
+        clients.delete(deviceId);
+        if (deviceId === playback.mac) sendPlayback();
+      }
     });
-    ws.on('message', (raw) => acknowledge(deviceId, ws, raw));
+    ws.on('message', (raw) => receive(deviceId, ws, raw));
     ws.send(JSON.stringify({ type: 'ready', deviceId }));
+    if (deviceId === playback.phone || deviceId === playback.mac)
+      sendPlayback();
     pump(deviceId);
   }
 
@@ -193,7 +280,7 @@ export function createDeliveryService({ db, now, rateLimiter, logger }) {
         .get(hash(bearer));
       if (!device) throw httpError(401, 'Unauthorized');
       wss.handleUpgrade(req, socket, head, (ws) =>
-        connect(device.id, ws, context, req.headers['x-audio-mode']),
+        connect(device.id, ws, context, req.headers),
       );
     } catch (error) {
       reject(req, socket, error.status || 400, error.message);

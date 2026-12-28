@@ -7,6 +7,10 @@ mkdirSync(dirname(database), { recursive: true });
 const app = createServer({
   database,
   token: process.env.API_TOKEN,
+  playback: {
+    mac: process.env.PLAYBACK_MAC_ID,
+    phone: process.env.PLAYBACK_PHONE_ID,
+  },
   kokoroUrl: process.env.KOKORO_URL || '',
 });
 app.server.listen(Number(process.env.PORT || 8787), '0.0.0.0', () =>

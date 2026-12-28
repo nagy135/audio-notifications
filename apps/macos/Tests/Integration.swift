@@ -208,7 +208,8 @@ import SQLite3
         let paused = try await send("Replay after pause")
         try await wait("speech before pause") { speech.pending != nil }
         assert(listener.messages.first?.id == paused)
-        listener.stop()
+        listener.pause()
+        assert(listener.connected && !listener.listening && listener.mode == "away")
         let statusAfterPause = try await status(paused)
         assert(statusAfterPause == "queued")
         speech.hold = false
@@ -413,6 +414,48 @@ import SQLite3
         await listener.skipQueue()
         assert(!listener.listening && listener.replayID == nil && speechAfterRelaunch.pending == nil)
         print("PASS: skip during microphone use and disconnect survives restart, and stops manual replay while paused")
+        let phoneCode = try await post("/v1/pairing", [:])["code"] as! String
+        let phone = try await API().pair(url: url, code: phoneCode, name: "Phone")
+        _ = try await post("/test/playback", ["mac": credentials.deviceId, "phone": phone.deviceId])
+        var request = URLRequest(url: URL(string: url.replacingOccurrences(of: "http:", with: "ws:") + "/v1/listen")!)
+        request.setValue("Bearer \(phone.token)", forHTTPHeaderField: "Authorization")
+        request.setValue("android", forHTTPHeaderField: "X-Audio-Mode")
+        request.setValue("1", forHTTPHeaderField: "X-Audio-Controls")
+        let remote = URLSession.shared.webSocketTask(with: request)
+        remote.resume()
+        func snapshot() async throws -> [String: Any] {
+            while case .string(let frame) = try await remote.receive() {
+                let state = try JSONSerialization.jsonObject(with: Data(frame.utf8)) as! [String: Any]
+                if state["type"] as? String == "playback-state" && state["online"] as? Bool == true { return state }
+            }
+            throw ClientError.message("Expected a text frame")
+        }
+        func change(_ control: String, _ value: Bool, _ state: [String: Any]) async throws -> [String: Any] {
+            let frame: [String: Any] = ["type": "set-playback", "revision": state["revision"]!, "control": control, "value": value]
+            let data = try JSONSerialization.data(withJSONObject: frame)
+            try await remote.send(.string(String(decoding: data, as: UTF8.self)))
+            return try await snapshot()
+        }
+        listener.start()
+        let initial = try await snapshot()
+        let stopped = try await change("paused", true, initial)
+        assert(stopped["paused"] as? Bool == true && !listener.listening && listener.connected)
+        let shared = try await change("macOnly", false, stopped)
+        assert(!listener.macOnly && shared["macOnly"] as? Bool == false && listener.mode == "away")
+        let resumed = try await change("paused", false, shared)
+        assert(listener.listening && listener.mode == "both" && resumed["paused"] as? Bool == false)
+        listener.macOnly = true
+        let local = try await snapshot()
+        assert(local["macOnly"] as? Bool == true)
+        listener.pause()
+        _ = try await snapshot()
+        _ = try await post("/test/drop", [:])
+        try await wait("paused socket drops") { !listener.connected }
+        try await wait("paused socket reconnects") { listener.connected }
+        assert(!listener.listening && listener.mode == "away")
+        listener.stop()
+        remote.cancel(with: .goingAway, reason: nil)
+        print("PASS: live phone pause, Mac only, resume, local change and paused reconnect")
         try await checkHistory(root)
 
         let store = try ReceiptStore(deviceId: UUID().uuidString, directory: root)

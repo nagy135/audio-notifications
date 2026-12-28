@@ -45,6 +45,26 @@ Press **Command-Option-Shift-M** anywhere while the Mac app is running to stop p
 
 Android 1.3.0 accepts silent copies. The server holds them for older clients until upgrade or normal message cleanup, so an older APK cannot speak a silent copy. After installing, check that listening is running.
 
+### Control Mac playback from Android
+
+Android 1.5.0 shows **Pause / Resume** and **Mac only** above the message history.
+Start the Android listener and keep the Mac app open. Blue means the control is
+active. Pause sends new broadcasts to Android while the Mac continues to receive
+history and control changes over the same socket. Interrupted Mac speech starts
+again on resume if it has not expired. Changing **Mac only** while paused or
+locked sets the route for when the Mac resumes and unlocks.
+
+The phone shows the Mac's confirmed settings, including changes made from the
+Mac window, edge tab, keyboard or CLI. The controls are disabled when disconnected.
+Changes made offline on the Mac sync when it reconnects. Phone commands are never
+queued for later. Android's **Stop listening** still stops the phone service.
+
+For deployment, run the notification helper's `devices` command and put the
+paired device IDs in `PLAYBACK_MAC_ID` and `PLAYBACK_PHONE_ID` in the server's
+`.env`. Recreate the server container after changing either value. Both IDs are
+required for remote control. Update the corresponding ID if you pair a replacement
+installation. Install the server update before upgrading the apps.
+
 ## Android message history
 
 Both apps open in **Project** on each launch. Switch to **Thread** to see a conversation with its project underneath, or **Arrival** for an ungrouped feed, newest first. Day headings use the local receipt date. Projects and threads are ordered by latest activity within each day. Tap a group heading to collapse it, tap a message for its full text and ID, or search by project name, thread title, message text or thread ID.
@@ -201,6 +221,13 @@ python3 skills/audio-notify/scripts/notify.py send 'Tests passed.' --thread-id b
 Text is 1–2000 characters. Default TTL is 300 seconds; range 1–86400. Without deviceId, sends to all currently paired devices (409 if none). Newly paired devices do not receive previous broadcasts. `Idempotency-Key` prevents duplicate POSTs, with 409 for a reused key with different payload. Receipts and keys are retained seven days after expiry. Offline queues survive restarts; unexpired messages replay on reconnect. Delivery states are `queued`, `spoken`, `silent`, `failed`, `expired`. Each receipt includes a boolean `silent`. For a history copy, `queued` means pending sync and status `silent` confirms storage. Speech expires at the TTL. Silent history can still sync until normal cleanup seven days after expiry.
 
 Listeners send `X-Audio-Mode` on WebSocket upgrade. Android sends `android`. The Mac sends `mac-only`, `both` or `away` and sends a frame such as `{"type":"mode","mode":"away"}` when availability changes. Only the Mac identity persists. Its exclusive mode ends on disconnect. The server records the routing decision per delivery and includes `silent` in the message frame. Clients acknowledge silent copies after saving history, without requesting speech or taking audio focus.
+
+The Mac includes `paused`, `macOnly`, `locked` and a fresh `revision` in each
+`mode` frame and sends `X-Audio-Paused: true` when reconnecting paused. The
+configured phone opts into `playback-state` frames with `X-Audio-Controls: 1`.
+It can send `set-playback` with that revision, a `control` of `paused` or
+`macOnly`, and a boolean `value`. The server and Mac reject stale revisions.
+Only the Mac publishes the resulting mode. No producer token is needed.
 
 The phone durably remembers its last 200 playback acknowledgements to avoid replay after a connection drop. Delivery is at least once: a process crash after speech but before persisting the receipt, an audio-focus interruption, or receipt eviction can cause a repeated phrase. Expiry is checked before speech starts, so an already-speaking message may finish after expiry. TTS completion does not prove the user heard the message.
 

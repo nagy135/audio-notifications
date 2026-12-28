@@ -7,6 +7,8 @@ services:
     init: true
     environment:
       API_TOKEN: ${API_TOKEN:?Set API_TOKEN in .env}
+      PLAYBACK_MAC_ID: ${PLAYBACK_MAC_ID:-}
+      PLAYBACK_PHONE_ID: ${PLAYBACK_PHONE_ID:-}
       KOKORO_URL: http://kokoro:8880
     ports:
       - "127.0.0.1:${AUDIO_HOST_PORT:-8787}:8787"

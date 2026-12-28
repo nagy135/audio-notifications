@@ -142,12 +142,13 @@ class ListenerService : Service() {
     handler.removeCallbacks(connectionWatchdog)
     socket?.cancel(); socket = null
     connected = false
+    MacPlayback.clear()
     connectionAttempt++; connectionStartedAt = SystemClock.elapsedRealtime()
     try {
       val p = Store.prefs(this)
       val url = p.getString("url", "")!!.replaceFirst("https://", "wss://") + "/v1/listen"
       update("Connecting…")
-      val request = Request.Builder().url(url).header("X-Audio-Mode", "android").header("Authorization", "Bearer ${Store.token(this)}").build()
+      val request = Request.Builder().url(url).header("X-Audio-Mode", "android").header("X-Audio-Controls", "1").header("Authorization", "Bearer ${Store.token(this)}").build()
       Log.i(TAG, "Connecting attempt=$connectionAttempt server=${request.url.host}:${request.url.port} deviceId=${p.getString("deviceId", "")}")
       socket = client.newWebSocket(request, object : WebSocketListener() {
         override fun onOpen(ws: WebSocket, response: Response) { handler.post {
@@ -161,7 +162,12 @@ class ListenerService : Service() {
         override fun onMessage(ws: WebSocket, text: String) { handler.post {
           if (socket !== ws || destroyed) return@post
           try {
-            val m = JSONObject(text); if (m.optString("type") != "message") return@post
+            val m = JSONObject(text)
+            when (m.optString("type")) {
+              "playback-state" -> { MacPlayback.receive(ws, m); return@post }
+              "message" -> Unit
+              else -> return@post
+            }
             val id = m.getString("id")
             val receipts = JSONObject(Store.prefs(this@ListenerService).getString("receipts", "{}")!!)
             if (receipts.has(id)) { ws.send(receipts.getJSONObject(id).toString()); return@post }
@@ -190,7 +196,7 @@ class ListenerService : Service() {
         override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) { handler.post {
           if (socket !== ws || destroyed) return@post
           handler.removeCallbacks(connectionWatchdog)
-          socket = null; connected = false
+          socket = null; connected = false; MacPlayback.clear()
           recordConnectionError(connectionFailure(t, response), t)
           if (response?.code == 401) { update("Pairing expired or revoked. Pair again."); return@post }
           if (response?.code == 429) retry = 60000L
@@ -200,7 +206,7 @@ class ListenerService : Service() {
         override fun onClosed(ws: WebSocket, code: Int, reason: String) { handler.post {
           if (socket !== ws || destroyed) return@post
           handler.removeCallbacks(connectionWatchdog)
-          socket = null; connected = false
+          socket = null; connected = false; MacPlayback.clear()
           recordConnectionError("Server closed the connection (code $code): ${reason.take(200)}")
           if (code == 4000 || code == 4001) { update("Device disconnected. Pair again."); return@post }
           scheduleReconnect()
@@ -389,6 +395,7 @@ class ListenerService : Service() {
   override fun onDestroy() {
     destroyed = true; running = false; state = "Stopped"; speechEngine = ""
     connected = false
+    MacPlayback.clear()
     Log.i(TAG, "Listener stopped")
     active = null
     handler.removeCallbacksAndMessages(null)

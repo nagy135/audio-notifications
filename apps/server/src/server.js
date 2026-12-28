@@ -19,11 +19,18 @@ export function createServer({
   speechTimeoutMs = 30_000,
   heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
   logger = logEvent,
+  playback = {},
 } = {}) {
   const authorized = createAuthorization(token);
   const db = openDatabase(database);
   const rateLimiter = createRateLimiter(now);
-  const delivery = createDeliveryService({ db, now, rateLimiter, logger });
+  const delivery = createDeliveryService({
+    db,
+    now,
+    rateLimiter,
+    logger,
+    playback,
+  });
   const devices = createDeviceService({ db, now, delivery });
   const messages = createMessageService({ db, now, delivery });
   const speech = createSpeechService({

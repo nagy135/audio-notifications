@@ -36,7 +36,8 @@ if tuple(map(int, platform.mac_ver()[0].split(".")[:2])) >= (14, 2):
     assert run("mute-others", "on")["muteOthers"]
 assert not run("mute-others", "off")["muteOthers"]
 assert not run("pause")["listening"]
-assert run("pause")["connection"] == "Paused"
+paused = run("pause")
+assert paused["connection"] == "Paused" and paused["connected"] and paused["mode"] == "away"
 message = run("history", "1")["messages"][0]
 assert message["text"] == "Incoming takes priority"
 assert run("replay", "latest")["replayID"] == message["id"]

@@ -997,3 +997,117 @@ test('legacy phones skip silent rows until upgrade, then sync history even past 
     'queued',
   );
 });
+
+test('pause holds speech, syncs silent history and resumes on the same socket', async (t) => {
+  const { api, pair, listen } = await setup(t);
+  const mac = await pair(),
+    phone = await pair();
+  const desktop = listen(mac, modeHeaders(mac, 'mac-only'));
+  await desktop.next();
+  const first = (await api('/v1/messages', { text: 'playing' })).body;
+  assert.equal((await desktop.next()).id, first.id);
+  desktop.ws.send(JSON.stringify({ type: 'mode', mode: 'away', paused: true }));
+  desktop.ws.ping();
+  await once(desktop.ws, 'pong');
+  const second = (await api('/v1/messages', { text: 'phone' })).body;
+  assert.equal(
+    second.deliveries.find((d) => d.device_id === phone.deviceId).silent,
+    false,
+  );
+  const copy = await desktop.next();
+  assert.equal(copy.id, second.id);
+  assert.equal(copy.silent, true);
+  desktop.ws.send(
+    JSON.stringify({ type: 'ack', id: copy.id, status: 'silent' }),
+  );
+  desktop.ws.send(
+    JSON.stringify({ type: 'mode', mode: 'mac-only', paused: false }),
+  );
+  assert.equal((await desktop.next()).id, first.id);
+  desktop.ws.terminate();
+  await once(desktop.ws, 'close');
+  const options = modeHeaders(mac, 'away');
+  options.headers['X-Audio-Paused'] = 'true';
+  const paused = listen(mac, options);
+  await paused.next();
+  const third = (await api('/v1/messages', { text: 'still paused' })).body;
+  assert.equal((await paused.next()).id, third.id);
+  paused.ws.send(
+    JSON.stringify({ type: 'ack', id: third.id, status: 'silent' }),
+  );
+  paused.ws.send(JSON.stringify({ type: 'mode', mode: 'both', paused: false }));
+  assert.equal((await paused.next()).id, first.id);
+});
+
+test('only the authorized phone controls the live Mac, with confirmed state and stale command rejection', async (t) => {
+  const playback = {};
+  const { api, pair, listen } = await setup(t, { playback });
+  const mac = await pair(),
+    phone = await pair(),
+    stranger = await pair();
+  playback.mac = mac.deviceId;
+  playback.phone = phone.deviceId;
+  function controller(device) {
+    const options = modeHeaders(device, 'android');
+    options.headers['X-Audio-Controls'] = '1';
+    return listen(device, options);
+  }
+  const desktop = listen(mac, modeHeaders(mac, 'mac-only'));
+  await desktop.next();
+  const mobile = controller(phone);
+  const other = controller(stranger);
+  await mobile.next();
+  await other.next();
+  assert.deepEqual(await mobile.next(), {
+    type: 'playback-state',
+    online: false,
+  });
+  const revision = '00000000-0000-4000-8000-000000000001';
+  const state = { revision, paused: false, macOnly: true, locked: false };
+  desktop.ws.send(JSON.stringify({ type: 'mode', mode: 'mac-only', ...state }));
+  const snapshot = { type: 'playback-state', online: true, ...state };
+  assert.deepEqual(await mobile.next(), snapshot);
+  const command = {
+    type: 'set-playback',
+    revision,
+    control: 'paused',
+    value: true,
+  };
+  other.ws.send(JSON.stringify({ ...command, control: 'macOnly' }));
+  other.ws.ping();
+  await once(other.ws, 'pong');
+  for (const invalid of [
+    { control: 'quit' },
+    { revision: 'stale' },
+    { value: 'false' },
+  ]) {
+    mobile.ws.send(JSON.stringify({ ...command, ...invalid }));
+    assert.deepEqual(await mobile.next(), snapshot);
+  }
+  mobile.ws.send(JSON.stringify(command));
+  assert.deepEqual(await desktop.next(), command);
+  const before = (await api('/v1/devices')).body.devices.find(
+    (d) => d.id === mac.deviceId,
+  );
+  assert.equal(before.mode, 'mac-only');
+  const updated = {
+    ...state,
+    paused: true,
+    revision: revision.replace(/1$/, '2'),
+  };
+  desktop.ws.send(JSON.stringify({ type: 'mode', mode: 'away', ...updated }));
+  assert.deepEqual(await mobile.next(), { ...snapshot, ...updated });
+  const again = controller(phone);
+  await again.next();
+  assert.deepEqual(await again.next(), { ...snapshot, ...updated });
+  desktop.ws.terminate();
+  assert.deepEqual(await again.next(), {
+    type: 'playback-state',
+    online: false,
+  });
+  const targeted = await api('/v1/messages', {
+    deviceId: stranger.deviceId,
+    text: 'only delivery frames',
+  });
+  assert.equal((await other.next()).id, targeted.body.id);
+});

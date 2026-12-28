@@ -5,6 +5,7 @@ import { nativeApplicationVersion, nativeBuildVersion } from 'expo-application';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Listener from './modules/audio-listener/src/AudioListenerModule';
 import Icon from './Icon';
+import PlaybackControls from './PlaybackControls';
 import MessageHistory from './MessageHistory';
 import { dayOf } from './history';
 import VoicePicker from './VoicePicker';
@@ -57,6 +58,7 @@ export default function App() {
     {status.running && !!status.connectionError && <Pressable onPress={openSettings}>
       <Text style={s.warning} numberOfLines={2}>{status.connectionError}</Text>
     </Pressable>}
+    {status.paired && <PlaybackControls running={status.running} connected={connected} />}
     <MessageHistory revision={status.historyRevision} today={dayOf(Date.now())} />
     <Modal visible={settings} animationType="slide" onRequestClose={closeSettings}>
       <SafeAreaView style={s.page}>

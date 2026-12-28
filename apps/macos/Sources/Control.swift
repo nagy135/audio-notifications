@@ -8,7 +8,7 @@ extension Listener {
         case ["pause"], ["resume"]:
             guard credentials != nil else { throw ClientError.message("Pair this Mac first.") }
             if args[0] == "resume" { start() }
-            else if listening { stop() }
+            else { pause() }
         case ["mac-only", "on"], ["mac-only", "off"]:
             let value = args[1] == "on"
             if macOnly != value { macOnly = value }
@@ -39,13 +39,13 @@ extension Listener {
         }
         var state: [String: Any] = [
             "running": true, "pid": getpid(), "paired": credentials != nil,
-            "listening": listening, "connected": connection == "Listening", "connection": connection,
+            "listening": listening, "connected": connected, "connection": connection,
             "locked": locked, "macOnly": macOnly, "kokoro": useKokoro,
             "muteOthers": mute.enabled, "mutingOthers": mute.active,
             "activity": activity, "messageCount": messages.count,
             "warnings": [error, mute.warning, historyError, replayError].filter { !$0.isEmpty }
         ]
-        if connection == "Listening" { state["mode"] = mode }
+        if connected { state["mode"] = mode }
         state["replayID"] = replayID
         state["notificationID"] = active?.id
         return state

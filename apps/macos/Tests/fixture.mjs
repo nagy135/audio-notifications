@@ -18,7 +18,8 @@ const worker = http.createServer((req, res) => {
   res.end(mode === 'invalid' ? Buffer.from('invalid audio') : wav);
 });
 await new Promise((resolve) => worker.listen(0, '127.0.0.1', resolve));
-const app = createServer({ token, now: () => Date.now() + offset,
+const playback = {};
+const app = createServer({ token, playback, now: () => Date.now() + offset,
   kokoroUrl: `http://127.0.0.1:${worker.address().port}` });
 const sockets = new Set();
 app.server.on('connection', (socket) => {
@@ -31,6 +32,7 @@ app.server.on('request', async (req, res) => {
   let raw = '';
   for await (const chunk of req) raw += chunk;
   const body = JSON.parse(raw || '{}');
+  if (req.url === '/test/playback') Object.assign(playback, body);
   if (req.url === '/test/mode') mode = body.mode;
   if (req.url === '/test/clock') offset = body.offset;
   if (req.url === '/test/requeue') {

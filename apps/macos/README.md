@@ -90,7 +90,7 @@ audio-notifications --help
 | --- | --- |
 | `status` (default) | Read the running app or the saved switches if stopped |
 | `start` / `quit` | Launch in the background or quit and wait for exit |
-| `pause` / `resume` | Stop or restart listening for this session |
+| `pause` / `resume` | Pause or resume automatic playback while staying connected |
 | `mac-only on` / `mac-only off` | Choose Mac alone or both devices while unlocked |
 | `kokoro on` / `kokoro off` | Choose the voice for subsequent playback |
 | `mute-others on` / `mute-others off` | Control other apps' audio during speech |
@@ -184,8 +184,10 @@ of **Status** during speech or replay and also skips queued notifications.
   history. The shortcut leaves listening and routing unchanged, so new messages
   play normally. You can also choose **Skip Current and Queued Notifications**
   from the Audio Notifications menu.
-- **Pause / Resume** stops or resumes the listener. Command-Shift-P
-  does the same. Every launch starts listening.
+- **Pause / Resume** or Command-Shift-P pauses automatic speech while keeping
+  the WebSocket connected for history and remote control. The paired Android
+  app can change this and **Mac only** from its message screen. Pause survives
+  a network interruption and sleep. Every launch starts listening.
 - On macOS 14.2 or newer, when another app uses an audio input, new alerts
   and replays wait and current speech pauses. Playback resumes about half a
   second after the last input stops. An app that keeps its microphone open
