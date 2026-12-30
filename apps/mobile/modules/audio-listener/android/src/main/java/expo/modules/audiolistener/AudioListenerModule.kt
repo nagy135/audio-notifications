@@ -78,6 +78,7 @@ class AudioListenerModule : Module() {
         "state" to ListenerService.state, "speechEngine" to ListenerService.speechEngine, "lastText" to p.getString("lastText", ""),
         "connectionError" to p.getString("connectionError", ""), "connectionErrorAt" to p.getLong("connectionErrorAt", 0).toDouble(),
         "lastAt" to p.getLong("lastAt", 0).toDouble(), "serverUrl" to pairingUrl, "needsPairing" to retired,
+        "waveFinEnabled" to Settings.canDrawOverlays(context),
         "batteryExempt" to context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName))
     }
     AsyncFunction("pair") { url: String, code: String ->
@@ -113,6 +114,10 @@ class AudioListenerModule : Module() {
       check(ListenerService.running) { "Start listening first" }
       check(!ListenerService.speechBusy) { "Wait for the current message to finish" }
       context.startService(Intent(context, ListenerService::class.java).setAction("TEST_FALLBACK"))
+    }
+    Function("waveFinSettings") {
+      val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+      context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
     Function("batterySettings") {
       context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

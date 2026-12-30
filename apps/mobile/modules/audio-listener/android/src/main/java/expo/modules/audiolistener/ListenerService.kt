@@ -48,6 +48,7 @@ class ListenerService : Service() {
   private var download: Call? = null
   private var audioFile: File? = null
   private var player: MediaPlayer? = null
+  private val waveFin = WaveFin(this)
   private var kokoroAttempted = false
   private var speaking = false
   private var utteranceId: String? = null
@@ -105,7 +106,9 @@ class ListenerService : Service() {
       speechEngine = engine.defaultEngine.orEmpty()
       engine.setAudioAttributes(SpeechFocus.attributes)
       engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-        override fun onStart(id: String?) {}
+        override fun onStart(id: String?) { handler.post {
+          if (id != null && utteranceId == id) active?.let { showWaveFin(it) }
+        } }
         override fun onDone(id: String?) { handler.post { if (id != null && utteranceId == id) finish("spoken") } }
         @Deprecated("Android legacy callback") override fun onError(id: String?) { handler.post { if (id != null && utteranceId == id) finish("failed", "Speech engine error") } }
         override fun onError(id: String?, code: Int) { handler.post { if (id != null && utteranceId == id) finish("failed", "Speech engine error $code") } }
@@ -283,7 +286,7 @@ class ListenerService : Service() {
         media.setOnPreparedListener {
           if (player === it && active === m && !destroyed) {
             if (m.optLong("expiresAt") <= System.currentTimeMillis()) finish("expired")
-            else try { it.start() } catch (_: Exception) { fallbackFromPlayback() }
+            else try { it.start(); showWaveFin(m) } catch (_: Exception) { fallbackFromPlayback() }
           }
         }
         media.setDataSource(file.absolutePath)
@@ -356,7 +359,14 @@ class ListenerService : Service() {
     } catch (_: Exception) { download = null; speak() }
   }
 
+  private fun showWaveFin(message: JSONObject) {
+    waveFin.show {
+      if (active === message && speaking) finish("skipped")
+    }
+  }
+
   private fun stopPlayback() {
+    waveFin.hide()
     utteranceId = null
     tts?.stop()
     val media = player; player = null
@@ -374,7 +384,7 @@ class ListenerService : Service() {
     handler.removeCallbacks(watchdog); handler.removeCallbacks(speakLater)
     active = null; stopPlayback(); focus.release()
     download?.cancel(); download = null
-    if (status == "spoken" && !m.optBoolean("local")) {
+    if ((status == "spoken" || status == "skipped") && !m.optBoolean("local")) {
       audioFile?.let { ReplayCache.keep(this, m.getString("id"), it) }
     }
     audioFile?.delete(); audioFile = null
@@ -382,7 +392,11 @@ class ListenerService : Service() {
     val p = Store.prefs(this)
     if (status == "spoken") p.edit().putString("lastText", m.optString("text")).putString("lastVoice", playbackLabel).putLong("lastAt", System.currentTimeMillis()).commit()
     if (!m.optBoolean("local")) {
-      val ack = JSONObject().put("type", "ack").put("id", m.getString("id")).put("status", status)
+      // The current server rejects "silent" for audible Android deliveries.
+      // Complete a skip with an explicit reason so the next delivery can start immediately.
+      val ack = JSONObject().put("type", "ack").put("id", m.getString("id"))
+      if (status == "skipped") ack.put("status", "failed").put("error", "Skipped by user")
+      else ack.put("status", status)
       if (error != null) ack.put("error", error)
       val receipts = JSONObject(p.getString("receipts", "{}")!!)
       receipts.put(m.getString("id"), ack)

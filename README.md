@@ -18,6 +18,23 @@ Native macOS and Expo / React Native Android listeners with a persistent Node.js
 5. Under **Android fallback voice**, tap **Choose Android voice** to browse and search the current Android speech engine’s available voices. Each voice shows its language and whether it needs internet. **Test selected voice** here deliberately tests Android speech. **Automatic** prefers an installed offline voice in your phone’s language (falling back to US English).
 6. Set media volume, then lock the phone. The persistent notification includes a Stop action.
 
+### Skip one notification on Android
+
+In Android 1.6.0 or later, open **Listener settings → Enable Wave fin**.
+Select **Audio Notifications** in Android settings and allow **Display over
+other apps**. Return to the listener and use **Test voice** to try it.
+
+While Kokoro or Android speech plays, tap the orange waveform on the right
+edge to stop just that message. The listener stays on, the message stays in
+history, and the next notification can play. Android can hide the overlay
+on protected screens. To turn it off, open **Manage display over other apps**
+and revoke the permission.
+
+The server accepts history-only acknowledgements for audible deliveries
+from Macs only. On Android a manual skip sends a terminal `failed` receipt
+with the reason `Skipped by user`, so the sender can distinguish it from
+a speech error.
+
 ### Moving from nixpi
 
 The new server has a separate pairing database. Update the producer URL in

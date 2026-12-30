@@ -5,7 +5,7 @@ export type HistoryMessage = {
   projectId: string | null; projectName: string | null;
 };
 export type ListenerStatus = {
-  historyRevision: number;
+  historyRevision: number; waveFinEnabled: boolean;
   paired: boolean; running: boolean; state: string; lastText: string;
   lastAt: number; serverUrl: string; needsPairing: boolean; batteryExempt: boolean; speechEngine: string;
   speechBusy: boolean; useKokoro: boolean; kokoroVoice: string; lastVoice: string;
@@ -37,6 +37,6 @@ declare class AudioListenerModule extends NativeModule<{ onPlaybackChange: () =>
   historySince(after: number): Promise<HistoryMessage[]>;
   pair(url: string, code: string): Promise<void>;
   start(): void; stop(): void; testSpeech(): void;
-  batterySettings(): void; speechSettings(): void;
+  waveFinSettings(): void; batterySettings(): void; speechSettings(): void;
 }
 export default requireNativeModule<AudioListenerModule>('AudioListener');

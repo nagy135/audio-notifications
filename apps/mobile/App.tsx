@@ -84,6 +84,13 @@ export default function App() {
               </Pressable>
               {status.running && <Pressable accessibilityRole="button" onPress={() => run(() => Listener.testSpeech())} style={s.linkButton}><Text style={s.link}>Test voice ↗</Text></Pressable>}
             </View>
+            <View style={s.section}>
+              <Text style={s.noticeTitle}>Wave fin · {status.waveFinEnabled ? 'On' : 'Off'}</Text>
+              <Text style={s.hint}>Tap the orange wave on the right edge to skip just the current voice notification. {status.waveFinEnabled ? 'Try it with Test voice.' : 'Select Audio Notifications and allow display over other apps.'}</Text>
+              <Pressable accessibilityRole="button" onPress={() => run(() => Listener.waveFinSettings())} style={s.secondary}>
+                <Text style={s.link}>{status.waveFinEnabled ? 'Manage display over other apps' : 'Enable Wave fin'} →</Text>
+              </Pressable>
+            </View>
             {!status.batteryExempt && <View style={s.notice}>
               <Text style={s.noticeTitle}>Let it listen while locked</Text>
               <Text style={s.hint}>Allow unrestricted battery use for reliable delivery with the screen off. Keep Tailscale connected and media volume audible.</Text>
