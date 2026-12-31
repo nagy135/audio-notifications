@@ -27,8 +27,10 @@ limited to docs or tests. Delegates leave it to the parent agent.
    )
    ```
 
-3. Check that the app runs from `/Applications` with a new PID, and say in the
-   reply that the new build is installed. If a step fails, report it.
+3. Check that the app runs from `/Applications` with a new PID and that
+   `audio-notifications status` reports `connected` without warnings. Never run
+   the binary inside the bundle for this: it starts a second copy of the app.
+   Say in the reply that the new build is installed. If a step fails, report it.
 
 Send any spoken summary after the restart. Quitting the app stops playback and
 turns automatic notifications off until it is open again.
