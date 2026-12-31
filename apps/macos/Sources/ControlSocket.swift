@@ -1,6 +1,6 @@
 import Foundation
 
-/// One JSON argument array and one reply per connection. Only the Mac user's
+/// One JSON argument array and one reply per connection, each on its own line. Only the Mac user's
 /// processes (including SSH sessions) can enter the socket directory.
 final class ControlSocket {
     typealias Handler = @MainActor ([String]) throws -> [String: Any]
@@ -36,6 +36,21 @@ final class ControlSocket {
         return FileHandle(fileDescriptor: fd, closeOnDealloc: false)
     }
 
+    /// Read one line, or everything if the sender closes first. Waiting for the close alone is
+    /// unreliable: macOS can miss the wakeup and leave the reader blocked until its timeout.
+    private static func line(_ fd: Int32, limit: Int = .max) throws -> Data {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = read(fd, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            data.append(contentsOf: buffer[..<count])
+            guard data.count <= limit else { throw ClientError.message("Request too large.") }
+            if count == 0 || data.last == UInt8(ascii: "\n") { return data }
+        }
+    }
+
     private static func sameUser(_ fd: Int32) -> Bool {
         var uid: uid_t = 0, gid: gid_t = 0
         return getpeereid(fd, &uid, &gid) == 0 && uid == geteuid()
@@ -58,10 +73,10 @@ final class ControlSocket {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         guard sameUser(fd) else { throw POSIXError(.EACCES) }
-        try stream.write(contentsOf: JSONEncoder().encode(args))
+        try stream.write(contentsOf: JSONEncoder().encode(args) + Data("\n".utf8))
         shutdown(fd, SHUT_WR)
-        guard let data = try stream.readToEnd(),
-              let reply = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        let data = try line(fd)
+        guard !data.isEmpty, let reply = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ClientError.message("App closed the connection without a reply.")
         }
         if let message = reply["error"] as? String { throw ClientError.message(message) }
@@ -130,19 +145,14 @@ final class ControlSocket {
         var shouldQuit = false
         let reply: [String: Any]
         do {
-            var data = Data()
-            while let chunk = try stream.read(upToCount: 4096), !chunk.isEmpty {
-                data.append(chunk)
-                guard data.count <= 4096 else { throw ClientError.message("Request too large.") }
-            }
-            let args = try JSONDecoder().decode([String].self, from: data)
+            let args = try JSONDecoder().decode([String].self, from: line(client, limit: 4096))
             reply = try DispatchQueue.main.sync { try handle(args) }
             shouldQuit = args == ["quit"]
         } catch {
             reply = ["error": error.localizedDescription]
         }
         if let data = try? JSONSerialization.data(withJSONObject: reply) {
-            try? stream.write(contentsOf: data)
+            try? stream.write(contentsOf: data + Data("\n".utf8))
         }
         if shouldQuit { DispatchQueue.main.async { quit() } }
     }
