@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-@main struct Integration {
+enum Integration {
     @MainActor static func checkControl(_ listener: Listener, root: URL) async throws {
         let directory = root.appendingPathComponent(".cache/audio-notifications")
         let server = try ControlSocket(directory: directory, handle: listener.control,
@@ -16,7 +16,7 @@ import SQLite3
         test.arguments = ["python3", "apps/macos/Tests/test-control.py"]
         test.environment = ProcessInfo.processInfo.environment.merging(["HOME": root.path]) { _, new in new }
         try test.run()
-        while test.isRunning { try await Task.sleep(for: .milliseconds(50)) }
+        while test.isRunning { try await Task.sleep(for: .milliseconds(5)) }
         precondition(test.terminationStatus == 0)
     }
 
@@ -112,14 +112,10 @@ import SQLite3
     }
 
     @MainActor static func main() async throws {
-        if let args = ControlCLI.arguments {
-            let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!)
-            ControlCLI.run(args, directory: root.appendingPathComponent(".cache/audio-notifications"))
-        }
-        let config = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String: String]
+        let config = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2]))) as! [String: String]
         let url = config["url"]!
         let token = config["token"]!
-        let root = URL(fileURLWithPath: CommandLine.arguments[2])
+        let root = URL(fileURLWithPath: CommandLine.arguments[3])
         func post(_ path: String, _ body: [String: Any]) async throws -> [String: Any] {
             var request = URLRequest(url: URL(string: url + path)!)
             request.httpMethod = "POST"
@@ -139,15 +135,19 @@ import SQLite3
         }
         func wait(_ label: String, _ condition: () async throws -> Bool) async throws {
             let deadline = Date().addingTimeInterval(12)
+            // Back off so a long wait stays under the server's request limit.
+            var pause = 5
             while !(try await condition()) {
                 if Date() > deadline { throw ClientError.message("Timed out: \(label)") }
-                try await Task.sleep(nanoseconds: 50_000_000)
+                try await Task.sleep(for: .milliseconds(pause))
+                pause = min(pause * 2, 50)
             }
         }
         let code = try await post("/v1/pairing", [:])["code"] as! String
         let credentials = try await API().pair(url: url, code: code, name: "Mac integration test")
         let settings = UserDefaults(suiteName: "audio-macos-tests-\(UUID().uuidString)")!
         let speech = FakeSpeech()
+        let timing = Listener.Timing(retry: 0.1, microphoneCheck: .milliseconds(10), microphoneGap: .milliseconds(80))
         // Our mute tap (10) and a helper reporting input with no device (15)
         // stay active throughout playback, even while the actual mics are idle.
         let processes: [UInt32] = [10, 15, 20, 30]
@@ -171,7 +171,7 @@ import SQLite3
         print("PASS: ignore our tap, device-less helpers and idle inputs, and detect any running input on a recording process")
 
         var listener = Listener(credentials: credentials, output: speech, receiptDirectory: root, defaults: settings,
-                                isMicrophoneInUse: externalInput)
+                                isMicrophoneInUse: externalInput, timing: timing)
         listener.start()
         try await wait("initial connection") { listener.connection == "Listening" }
         func send(_ text: String, ttl: Int = 60) async throws -> String {
@@ -235,7 +235,7 @@ import SQLite3
         _ = try await post("/test/requeue", ["id": paused, "deviceId": credentials.deviceId])
         let speechAfterRelaunch = FakeSpeech()
         listener = Listener(credentials: credentials, output: speechAfterRelaunch, receiptDirectory: root, defaults: settings,
-                            isMicrophoneInUse: externalInput)
+                            isMicrophoneInUse: externalInput, timing: timing)
         listener.start()
         try await wait("durable receipt replay") { try await status(paused) == "spoken" }
         assert(speechAfterRelaunch.spoken.isEmpty && speechAfterRelaunch.audioCount == 0)
@@ -352,7 +352,8 @@ import SQLite3
         assert(midSpeech == "queued")
         recording.insert(30)
         recording.remove(20)
-        try await Task.sleep(for: .milliseconds(700))
+        // Longer than the gap that ends a recording.
+        try await Task.sleep(for: .milliseconds(200))
         assert(speechAfterRelaunch.paused)
         recording.remove(30)
         try await wait("resume macOS voice") { !speechAfterRelaunch.paused }
@@ -375,7 +376,9 @@ import SQLite3
         assert(speechAfterRelaunch.audioCount == audioBefore + 1)
 
         recording.insert(20)
+        _ = try await post("/test/clock", ["offset": -800])
         let stale = try await send("Expire during recording", ttl: 1)
+        _ = try await post("/test/clock", ["offset": 0])
         try await wait("expiry during recording") { try await status(stale) == "expired" }
         assert(speechAfterRelaunch.audioCount == audioBefore + 1 && speechAfterRelaunch.spoken.count == count + 2)
         listener.replay(recorded)
@@ -420,7 +423,7 @@ import SQLite3
         listener.stop()
         recording.remove(20)
         listener = Listener(credentials: credentials, output: speechAfterRelaunch, receiptDirectory: root, defaults: settings,
-                            isMicrophoneInUse: externalInput)
+                            isMicrophoneInUse: externalInput, timing: timing)
         listener.start()
         for id in [blocked, backlog] {
             try await wait("skip survives relaunch") { try await status(id) == "silent" }

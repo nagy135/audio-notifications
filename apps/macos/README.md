@@ -279,8 +279,13 @@ or permission is denied, speech can still play alongside other audio.
 npm run test:macos
 ```
 
-The marker test uses Python 3 and a temporary directory. In a Mac login session,
-run `npm run test:macos -- --ui` to also exercise the tab and labeled window controls.
+Run it in a Mac login session with Python 3 and Node. The marker, listener and edge tab
+suites run side by side. The tab is drawn beyond the edge of every display, so nothing
+appears on screen and the pointer can't disturb it. Compiled objects stay in
+`apps/macos/build/test`, so later runs compile only what changed.
+
+`npm run test:macos -- --screen` briefly shows the tab to check its place on the real
+display and the system cursor.
 
 Tests compile the actual Swift listener and run it against an isolated instance of
 the existing server and a mock Kokoro worker. Controlled speech output verifies

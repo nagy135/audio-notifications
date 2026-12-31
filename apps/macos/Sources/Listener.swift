@@ -86,6 +86,7 @@ import Foundation
     private let output: SpeechOutput
     var playback: AnyPublisher<Bool, Never> { output.isPlaying.removeDuplicates().eraseToAnyPublisher() }
     private let isMicrophoneInUse: @MainActor () async -> Bool
+    private let timing: Timing
     private let receiptDirectory: URL?
     private var receipts: ReceiptStore?
     private var history: HistoryStore?
@@ -97,9 +98,19 @@ import Foundation
     @Published private(set) var active: IncomingMessage?
     private var skipThrough: Double = 0
 
+    struct Timing {
+        /// Seconds before the first reconnect. Doubles up to 30.
+        var retry: Double = 1
+        var microphoneCheck = Duration.milliseconds(80)
+        /// Bridges brief gaps during Bluetooth input reconnections.
+        var microphoneGap = Duration.milliseconds(500)
+    }
+
     init(credentials: Credentials? = nil, output: SpeechOutput? = nil,
          receiptDirectory: URL? = nil, defaults: UserDefaults = .standard,
-         isMicrophoneInUse: @escaping @MainActor () async -> Bool = MicrophoneActivity.isInUse) {
+         isMicrophoneInUse: @escaping @MainActor () async -> Bool = MicrophoneActivity.isInUse,
+         timing: Timing = Timing()) {
+        self.timing = timing
         self.isMicrophoneInUse = isMicrophoneInUse
         self.defaults = defaults
         mute = SpeechMute(defaults: defaults)
@@ -207,7 +218,7 @@ import Foundation
     }
 
     private func connectLoop() async {
-        var retry: Double = 1
+        var retry = timing.retry
         while !Task.isCancelled, let credentials {
             var current: URLSessionWebSocketTask?
             var heartbeat: Task<Void, Never>?
@@ -256,7 +267,7 @@ import Foundation
                     if envelope.type == "ready" {
                         connection = listening ? "Listening" : "Paused"
                         publishMode()
-                        retry = 1
+                        retry = timing.retry
                     } else if envelope.type == "set-playback" {
                         if let command = try? JSONDecoder().decode(PlaybackCommand.self, from: data) {
                             apply(command)
@@ -359,7 +370,6 @@ import Foundation
     }
 
     private struct DeliveryExpired: Error {}
-    private static let microphoneCheckInterval = Duration.milliseconds(80)
 
     // Check again after downloads, cache reads and fallback. Never start a voice
     // while waiting for the next watchdog tick.
@@ -369,7 +379,7 @@ import Foundation
             try Task.checkCancellation()
             if active?.expired == true { throw DeliveryExpired() }
             if recording || waitingForMicrophone {
-                try await Task.sleep(for: Self.microphoneCheckInterval)
+                try await Task.sleep(for: timing.microphoneCheck)
                 continue
             }
             do {
@@ -394,9 +404,8 @@ import Foundation
                 let now = ContinuousClock.now
                 if !waitingForMicrophone { remaining -= now - last }
                 last = now
-                // Bridge brief gaps during Bluetooth input reconnections.
                 if inputActive { lastInput = now }
-                let recording = lastInput.map { now - $0 < .milliseconds(500) } ?? false
+                let recording = lastInput.map { now - $0 < timing.microphoneGap } ?? false
                 let expired = (recording || waitingForMicrophone) && message?.expired == true
                 if expired || remaining <= .zero {
                     if let message {
@@ -414,7 +423,7 @@ import Foundation
                     waitingForMicrophone = recording
                     if recording { output.pause() } else { output.resume() }
                 }
-                do { try await Task.sleep(for: Self.microphoneCheckInterval) } catch { return }
+                do { try await Task.sleep(for: timing.microphoneCheck) } catch { return }
             }
         }
     }

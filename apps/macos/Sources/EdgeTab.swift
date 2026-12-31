@@ -2,6 +2,15 @@ import AppKit
 import Combine
 import QuartzCore
 
+/// Animation timing shared by the tab and its drawers. Tests shorten it and wait for the end.
+@MainActor enum Motion {
+    static var scale: Double = 1
+    static var running = 0
+    static func duration(_ seconds: TimeInterval) -> TimeInterval {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : seconds * scale
+    }
+}
+
 /// A nonactivating panel so the first click reaches the button while another app is active.
 @MainActor final class EdgeTab: NSPanel {
     private let button: WaveformButton
@@ -18,7 +27,9 @@ import QuartzCore
     private(set) var historyOpen = false
     // How far the playout drawer currently pushes the tab away from the screen edge.
     private var historyReach: CGFloat = 0
-    private var historyTimer: Timer?
+    private var historyTimer: Timer? {
+        didSet { Motion.running += (historyTimer == nil ? 0 : 1) - (oldValue == nil ? 0 : 1) }
+    }
     private let lowerTab: NSView
     private let speaker: TabButton
     private let laptop: TabButton
@@ -29,6 +40,7 @@ import QuartzCore
     private let body: NSView
     private let listener: Listener
     private let defaults: UserDefaults
+    private let visibleFrame: () -> NSRect?
     private var observation: AnyCancellable?
     private var playbackObservation: AnyCancellable?
     private var playing = false
@@ -48,11 +60,13 @@ import QuartzCore
     private static let historyTopMargin: CGFloat = 36
 
     init(window: NSWindow, listener: Listener, defaults: UserDefaults = .standard,
+         visibleFrame: @escaping () -> NSRect? = { NSScreen.screens.first?.visibleFrame },
          playingThread: (() -> URL?)? = nil, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
         self.listener = listener
         self.playingThread = playingThread ?? { listener.active?.threadURL }
         self.openURL = openURL
         self.defaults = defaults
+        self.visibleFrame = visibleFrame
         minimized = defaults.bool(forKey: Self.minimizedKey)
         let frame = NSRect(x: 0, y: 0, width: 28, height: 36)
         listenerWindow = window
@@ -266,7 +280,8 @@ import QuartzCore
         historyTimer?.invalidate()
         historyTimer = nil
         let start = historyReach, end = historyOpen ? PlayoutDrawer.size.width : 0
-        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        let duration = Motion.duration(0.24)
+        guard animated, duration > 0 else {
             finishHistorySlide(at: end)
             return
         }
@@ -274,7 +289,7 @@ import QuartzCore
         let timer = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let progress = (CACurrentMediaTime() - began) / 0.24
+                let progress = (CACurrentMediaTime() - began) / duration
                 guard progress < 1 else {
                     self.finishHistorySlide(at: end)
                     return
@@ -297,7 +312,7 @@ import QuartzCore
 
     private func placeHistory(reach: CGFloat) {
         historyReach = reach
-        guard let visible = NSScreen.screens.first?.visibleFrame else { return }
+        guard let visible = visibleFrame() else { return }
         setFrameOrigin(NSPoint(x: visible.maxX - reach - frame.width, y: frame.minY))
         guard reach > 0 else {
             historyDrawer.orderOut(nil)
@@ -358,12 +373,16 @@ import QuartzCore
     private func replaceCornerWithStrip() {
         guard minimized, !body.isHidden else { return }
         strip.isHidden = false
+        Motion.running += 1
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
+            context.duration = Motion.duration(0.12)
             strip.animator().alphaValue = 1
             body.animator().alphaValue = 0
         } completionHandler: { [weak self] in
-            Task { @MainActor in self?.showStripIfMinimized() }
+            Task { @MainActor in
+                Motion.running -= 1
+                self?.showStripIfMinimized()
+            }
         }
     }
 
@@ -377,11 +396,13 @@ import QuartzCore
         body.isHidden = false
         // The waveform comes back out from behind the edge while the strip fades.
         slideBody(from: start, to: 0, duration: 0.28, timing: .easeOut) { [weak self] in self?.finishShowing() }
+        Motion.running += 1
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
+            context.duration = Motion.duration(0.12)
             strip.animator().alphaValue = 0
         } completionHandler: { [weak self] in
             Task { @MainActor in
+                Motion.running -= 1
                 guard let self, !self.minimized else { return }
                 self.strip.isHidden = true
                 self.strip.setHovered(false)
@@ -426,7 +447,8 @@ import QuartzCore
     /// visible area, so animating the frame would blank the buttons before they slide away.
     private func slide(_ view: NSView, _ axis: String, from start: CGFloat, to end: CGFloat, duration: TimeInterval,
                        timing: CAMediaTimingFunctionName, completion: @escaping @MainActor () -> Void = {}) {
-        guard let layer = view.layer, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        let duration = Motion.duration(duration)
+        guard let layer = view.layer, duration > 0 else {
             completion()
             return
         }
@@ -442,7 +464,13 @@ import QuartzCore
         slide.fillMode = .forwards
         slide.isRemovedOnCompletion = end == 0
         CATransaction.begin()
-        CATransaction.setCompletionBlock { Task { @MainActor in completion() } }
+        Motion.running += 1
+        CATransaction.setCompletionBlock {
+            Task { @MainActor in
+                Motion.running -= 1
+                completion()
+            }
+        }
         layer.add(slide, forKey: key)
         CATransaction.commit()
     }
@@ -579,7 +607,7 @@ import QuartzCore
     }
 
     func setShown(_ show: Bool) {
-        if show, let visible = NSScreen.screens.first?.visibleFrame {
+        if show, let visible = visibleFrame() {
             setFrameOrigin(NSPoint(x: visible.maxX - historyReach - frame.width,
                                    y: visible.maxY - lowerTab.frame.height - Self.topMargin))
             if historyOpen { placeHistory(reach: historyReach) }
@@ -711,11 +739,15 @@ private class HoverButton: TabButton {
     }
 
     func setHovered(_ inside: Bool, completion: (@MainActor () -> Void)? = nil) {
+        Motion.running += 1
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
+            context.duration = Motion.duration(0.12)
             animator().hoverAmount = inside ? 1 : 0
         } completionHandler: {
-            Task { @MainActor in completion?() }
+            Task { @MainActor in
+                Motion.running -= 1
+                completion?()
+            }
         }
     }
 }

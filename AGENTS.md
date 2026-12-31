@@ -7,14 +7,21 @@ that ends up in the bundle), install the new build and restart the app without
 asking. Otherwise Viktor keeps running the old version. Skip this for changes
 limited to docs or tests. Delegates leave it to the parent agent.
 
-1. Run `npm run test:macos`. Add `-- --ui` if the edge tab changed.
-2. Build, quit the running app, replace the installed copy and start it again,
-   from the repository root:
+While working, run `npm run test:macos` after a change. It covers the listener and the
+edge tab, takes a few seconds and shows nothing on screen. Install only once, at the
+end of the turn.
+
+1. If the change affects where the tab sits on the display, its window level or the
+   cursor, run `npm run test:macos -- --screen` once. That shows the tab for a moment.
+2. Test and build side by side, quit the running app, replace the installed copy and
+   start it again, from the repository root:
 
    ```sh
    (
      set -e
+     npm run test:macos & tests=$!
      npm run build:macos
+     wait "$tests"
      app="/Applications/Audio Notifications.app"
      running() { pgrep -u "$(id -u)" -f "^$app/Contents/MacOS/AudioNotifications" >/dev/null; }
      if running; then osascript -e 'quit app id "local.audio-notifications.macos"'; fi
