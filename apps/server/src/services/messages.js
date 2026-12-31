@@ -4,7 +4,16 @@ import { httpError } from '../lib/errors.js';
 import { transaction } from '../storage/database.js';
 
 function validateMessage(
-  { text, deviceId, ttlSeconds, threadId, threadTitle, projectId, projectName },
+  {
+    text,
+    deviceId,
+    ttlSeconds,
+    threadId,
+    threadTitle,
+    environmentId,
+    projectId,
+    projectName,
+  },
   key,
 ) {
   if (typeof text !== 'string' || !text.trim() || text.length > 2000) {
@@ -59,6 +68,17 @@ function validateMessage(
     }
   }
   if (
+    environmentId !== undefined &&
+    (threadId === undefined ||
+      typeof environmentId !== 'string' ||
+      !/^[a-zA-Z0-9._:-]{1,128}$/.test(environmentId))
+  ) {
+    throw httpError(
+      400,
+      'Expected an environmentId of 1–128 identifier characters with a threadId',
+    );
+  }
+  if (
     key !== undefined &&
     (typeof key !== 'string' || key.length > 128 || !key.length)
   ) {
@@ -72,6 +92,7 @@ export function createMessageService({ db, now, delivery }) {
     const message = db
       .prepare(
         `SELECT id,text,created_at,expires_at,thread_id AS threadId,thread_title AS threadTitle,
+                environment_id AS environmentId,
                 project_id AS projectId,project_name AS projectName
                 FROM messages LEFT JOIN message_threads t ON t.message_id=id
                 LEFT JOIN message_projects p ON p.message_id=id WHERE id=?`,
@@ -94,6 +115,7 @@ export function createMessageService({ db, now, delivery }) {
       ttlSeconds = 300,
       threadId,
       threadTitle,
+      environmentId,
       projectId,
       projectName,
     },
@@ -106,6 +128,7 @@ export function createMessageService({ db, now, delivery }) {
         ttlSeconds,
         threadId,
         threadTitle,
+        environmentId,
         projectId,
         projectName,
       },
@@ -116,6 +139,7 @@ export function createMessageService({ db, now, delivery }) {
     if (threadId) payload.push(threadId, threadTitle.trim());
     if (projectName)
       payload.push({ projectId, projectName: projectName.trim() });
+    if (environmentId) payload.push({ environmentId });
     const fingerprint = hash(JSON.stringify(payload));
     const existing =
       key &&
@@ -162,11 +186,9 @@ export function createMessageService({ db, now, delivery }) {
         fingerprint,
       );
       if (threadId) {
-        db.prepare('INSERT INTO message_threads VALUES(?,?,?)').run(
-          id,
-          threadId,
-          threadTitle.trim(),
-        );
+        db.prepare(
+          'INSERT INTO message_threads(message_id,thread_id,thread_title,environment_id) VALUES(?,?,?,?)',
+        ).run(id, threadId, threadTitle.trim(), environmentId ?? null);
       }
       if (projectName) {
         db.prepare('INSERT INTO message_projects VALUES(?,?,?)').run(

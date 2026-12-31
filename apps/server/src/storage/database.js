@@ -2,6 +2,13 @@ import { DatabaseSync } from 'node:sqlite';
 
 const RETENTION_MS = 7 * 86_400_000;
 
+function addColumn(db, table, name, type) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!columns.some((column) => column.name === name)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
+}
+
 export function openDatabase(path) {
   const db = new DatabaseSync(path);
   db.exec(`
@@ -32,7 +39,8 @@ export function openDatabase(path) {
     CREATE TABLE IF NOT EXISTS message_threads (
       message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
       thread_id TEXT NOT NULL,
-      thread_title TEXT NOT NULL
+      thread_title TEXT NOT NULL,
+      environment_id TEXT
     );
     CREATE TABLE IF NOT EXISTS message_projects (
       message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
@@ -48,16 +56,8 @@ export function openDatabase(path) {
       PRIMARY KEY (message_id, device_id)
     );
   `);
-  if (
-    !db
-      .prepare('PRAGMA table_info(deliveries)')
-      .all()
-      .some((column) => column.name === 'silent')
-  ) {
-    db.exec(
-      'ALTER TABLE deliveries ADD COLUMN silent INTEGER NOT NULL DEFAULT 0',
-    );
-  }
+  addColumn(db, 'deliveries', 'silent', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn(db, 'message_threads', 'environment_id', 'TEXT');
   return db;
 }
 

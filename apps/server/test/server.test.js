@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import http from 'node:http';
 import { WebSocket } from 'ws';
 import { createServer } from '../src/server.js';
+import { openDatabase } from '../src/storage/database.js';
 import { PREVIEW_TEXT } from '../src/services/speech.js';
 const token = 'test-token-with-at-least-32-characters';
 async function setup(t, opts = {}) {
@@ -803,6 +804,7 @@ test('thread details travel with each delivery, survive retries and stay out of 
   const thread = {
     threadId: 'job:a.1-2',
     threadTitle: 'Žilina build',
+    environmentId: 'mac-1',
     projectId: 'p:1',
     projectName: 'Audio',
   };
@@ -820,6 +822,8 @@ test('thread details travel with each delivery, survive retries and stay out of 
     { threadTitle: 'another' },
     { projectId: 'p:2' },
     { projectName: 'Other' },
+    { environmentId: 'mac-2' },
+    { environmentId: undefined },
   ]) {
     assert.equal(
       (await api('/v1/messages', { ...payload, ...changes }, headers)).status,
@@ -835,6 +839,8 @@ test('thread details travel with each delivery, survive retries and stay out of 
     { threadTitle: 'x'.repeat(81) },
     { threadId: 'x'.repeat(129) },
     { projectId: 'bad id' },
+    { environmentId: 'bad/id' },
+    { threadId: undefined, threadTitle: undefined },
     { projectName: undefined },
     { projectName: ' ' },
     { projectName: 'test\n' },
@@ -846,20 +852,28 @@ test('thread details travel with each delivery, survive retries and stay out of 
     );
   }
   const b = { ...payload, threadId: 'other', threadTitle: 'Other' };
-  const c = { ...payload, text: 'Next.' };
+  const c = { ...payload, text: 'Next.', environmentId: undefined };
   for (const item of [b, c]) await api('/v1/messages', item);
   const client = listen(device);
   await client.next();
   for (const item of [payload, b, c]) {
-    const { id, text, threadId, threadTitle, projectId, projectName } =
-      await client.next();
+    const {
+      id,
+      text,
+      threadId,
+      threadTitle,
+      environmentId,
+      projectId,
+      projectName,
+    } = await client.next();
     assert.deepEqual(
-      { text, threadId, threadTitle, projectId, projectName },
+      { text, threadId, threadTitle, environmentId, projectId, projectName },
       item,
     );
     const status = (await api('/v1/messages/' + id)).body;
     assert.equal(status.threadId, threadId);
     assert.equal(status.threadTitle, threadTitle);
+    assert.equal(status.environmentId ?? undefined, environmentId);
     assert.equal(status.projectName, projectName);
     assert.equal(status.projectId, projectId);
     client.ws.send(JSON.stringify({ type: 'ack', id, status: 'spoken' }));
@@ -869,6 +883,33 @@ test('thread details travel with each delivery, survive retries and stay out of 
     app.db.prepare('SELECT count(*) AS n FROM message_threads').get().n,
     2,
   );
+});
+
+test('threads saved before environment IDs survive the upgrade', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'audio-upgrade-'));
+  const path = join(folder, 'audio.db');
+  try {
+    const old = openDatabase(path);
+    old.exec(`
+      ALTER TABLE message_threads DROP COLUMN environment_id;
+      INSERT INTO messages VALUES('m','Hi',1,2,NULL,'hash');
+      INSERT INTO message_threads VALUES('m','t','Title');
+    `);
+    old.close();
+    const db = openDatabase(path);
+    assert.deepEqual(
+      { ...db.prepare('SELECT * FROM message_threads').get() },
+      {
+        message_id: 'm',
+        thread_id: 't',
+        thread_title: 'Title',
+        environment_id: null,
+      },
+    );
+    db.close();
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
 });
 
 function modeHeaders(device, mode) {

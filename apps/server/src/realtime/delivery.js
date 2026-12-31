@@ -56,7 +56,7 @@ export function createDeliveryService({
     const message = db
       .prepare(
         `
-      SELECT m.*,d.silent,t.thread_id,t.thread_title,p.project_id,p.project_name FROM messages m
+      SELECT m.*,d.silent,t.thread_id,t.thread_title,t.environment_id,p.project_id,p.project_name FROM messages m
       JOIN deliveries d ON d.message_id=m.id
       LEFT JOIN message_threads t ON t.message_id=m.id
       LEFT JOIN message_projects p ON p.message_id=m.id
@@ -79,6 +79,7 @@ export function createDeliveryService({
         silent: ws.silent,
         threadId: message.thread_id ?? undefined,
         threadTitle: message.thread_title ?? undefined,
+        environmentId: message.environment_id ?? undefined,
         projectId: message.project_id ?? undefined,
         projectName: message.project_name ?? undefined,
         createdAt: message.created_at,
