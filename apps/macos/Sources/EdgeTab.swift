@@ -24,6 +24,12 @@ import QuartzCore
     private let historyCell: NSView
     private let history: TabButton
     private let historyDrawer: PlayoutDrawer
+    private let badge = QueueBadge()
+    private var waitingObservation: AnyCancellable?
+    // The badge has its own window, so it hides while the tab slides.
+    private var settled = false {
+        didSet { placeBadge() }
+    }
     private(set) var historyOpen = false
     // How far the playout drawer currently pushes the tab away from the screen edge.
     private var historyReach: CGFloat = 0
@@ -61,7 +67,8 @@ import QuartzCore
 
     init(window: NSWindow, listener: Listener, defaults: UserDefaults = .standard,
          visibleFrame: @escaping () -> NSRect? = { NSScreen.screens.first?.visibleFrame },
-         playingThread: (() -> URL?)? = nil, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+         playingThread: (() -> URL?)? = nil, waiting: AnyPublisher<Int, Never>? = nil,
+         openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
         self.listener = listener
         self.playingThread = playingThread ?? { listener.active?.threadURL }
         self.openURL = openURL
@@ -229,7 +236,24 @@ import QuartzCore
                 }
             }
         }
+        waitingObservation = (waiting ?? listener.$waiting.eraseToAnyPublisher()).removeDuplicates().sink { [weak self] waiting in
+            guard let self else { return }
+            self.badge.count = waiting
+            self.button.setAccessibilityValue(waiting > 0 ? "\(waiting) waiting" : nil)
+            self.placeBadge()
+        }
         showStripIfMinimized()
+    }
+
+    /// Put the badge on the upper left corner of the waveform, or of the playback buttons above it.
+    private func placeBadge() {
+        guard badge.count > 0, showing, settled else {
+            badge.orderOut(nil)
+            return
+        }
+        let playback = topDrawer.isHidden ? 0 : topDrawer.frame.height
+        let width = playback > 0 ? topDrawer.frame.width : minimized ? frame.width : button.frame.width
+        badge.place(at: NSPoint(x: frame.maxX - width, y: frame.minY + lowerTab.frame.height + playback))
     }
 
     private func setThread(_ url: URL?) {
@@ -327,6 +351,7 @@ import QuartzCore
         historyReach = reach
         guard let visible = visibleFrame() else { return }
         setFrameOrigin(NSPoint(x: visible.maxX - reach - frame.width, y: frame.minY))
+        placeBadge()
         guard reach > 0 else {
             historyDrawer.orderOut(nil)
             return
@@ -365,6 +390,7 @@ import QuartzCore
             closeDrawer()
             body.isHidden = !showing
             ignoresMouseEvents = !showing
+            settled = false
             finishShowing()
         }
     }
@@ -434,10 +460,12 @@ import QuartzCore
         button.setHovered(false)
         resizeStrip(hovered: false)
         ignoresMouseEvents = !showing
+        settled = true
     }
 
     private func finishShowing() {
         guard showing, !minimized else { return }
+        settled = true
         hasShadow = true
         invalidateShadow()
         invalidateCursorRects(for: button)
@@ -453,6 +481,7 @@ import QuartzCore
                            timing: CAMediaTimingFunctionName, completion: @escaping @MainActor () -> Void) {
         // A static window shadow would outline the tab's old position.
         hasShadow = false
+        settled = false
         slide(body, "x", from: start, to: end, duration: duration, timing: timing, completion: completion)
     }
 
@@ -504,6 +533,7 @@ import QuartzCore
         strip.setFrameOrigin(NSPoint(x: width - strip.frame.width, y: size.height - strip.frame.height))
         setFrame(NSRect(x: frame.maxX - width, y: anchor - size.height,
                         width: width, height: top + (showHistory ? historyCell.frame.height : 0)), display: true)
+        placeBadge()
     }
 
     private func resizeStrip(hovered: Bool) {
@@ -638,6 +668,7 @@ import QuartzCore
         if minimized {
             // Focus can change while the tab is still sliding into the strip.
             showStripIfMinimized()
+            placeBadge()
             if !show {
                 resizeStrip(hovered: false)
                 orderOut(nil)
@@ -659,6 +690,67 @@ import QuartzCore
                 self.closeDrawer()
             }
         }
+    }
+}
+
+/// The number of waiting notifications. A window of its own can reach past the tab's corner
+/// without changing where the tab takes clicks.
+@MainActor final class QueueBadge: NSPanel {
+    private static let height: CGFloat = 16
+    // How far the badge covers the tab, sideways and down. Clear of every icon.
+    private static let overlap = NSSize(width: 9, height: 9)
+    private let label = BadgeView()
+    var count = 0 {
+        didSet { label.text = count > 99 ? "99+" : String(count) }
+    }
+
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: Self.height, height: Self.height),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        title = "Waiting notifications"
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        ignoresMouseEvents = true
+        level = .floating
+        hidesOnDeactivate = false
+        canHide = false
+        isReleasedWhenClosed = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        contentView = label
+    }
+
+    func place(at corner: NSPoint) {
+        // Longer numbers grow away from the tab.
+        let width = max(Self.height, (label.textSize.width + 8).rounded(.up))
+        setFrame(NSRect(x: corner.x + Self.overlap.width - width, y: corner.y - Self.overlap.height,
+                        width: width, height: Self.height), display: true)
+        if !isVisible { orderFrontRegardless() }
+    }
+}
+
+private final class BadgeView: NSView {
+    var text = "" {
+        didSet { needsDisplay = true }
+    }
+    private var label: NSAttributedString {
+        NSAttributedString(string: text, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold),
+            .foregroundColor: NSColor(white: 0.08, alpha: 1)
+        ])
+    }
+    var textSize: NSSize { label.size() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                                 xRadius: bounds.height / 2 - 0.5, yRadius: bounds.height / 2 - 0.5)
+        NSColor(srgbRed: 1, green: 0.8, blue: 0.1, alpha: 1).setFill()
+        shape.fill()
+        // Keeps the edge visible on bright content.
+        NSColor(white: 0, alpha: 0.35).setStroke()
+        shape.stroke()
+        let size = textSize
+        label.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
     }
 }
 

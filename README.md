@@ -261,6 +261,10 @@ It can send `set-playback` with that revision, a `control` of `paused` or
 `macOnly`, and a boolean `value`. The server and Mac reject stale revisions.
 Only the Mac publishes the resulting mode. No producer token is needed.
 
+Deliveries go out one at a time. A listener that connects with `X-Audio-Queue: 1`
+also gets `{"type":"queue","waiting":2}` whenever the number of audible messages
+behind the current one changes. The Mac app shows it on the edge tab.
+
 The phone durably remembers its last 200 playback acknowledgements to avoid replay after a connection drop. Delivery is at least once: a process crash after speech but before persisting the receipt, an audio-focus interruption, or receipt eviction can cause a repeated phrase. Expiry is checked before speech starts, so an already-speaking message may finish after expiry. TTS completion does not prove the user heard the message.
 
 ## Validation

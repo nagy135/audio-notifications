@@ -390,12 +390,15 @@ enum Integration {
 
         let current = try await send("Skip now", ttl: 300)
         try await wait("Kokoro playing") { speechAfterRelaunch.pending != nil }
+        assert(listener.waiting == 0, "The current message must not count")
         let next = try await send("Skip next", ttl: 30)
         let last = try await send("Skip last", ttl: 600)
+        try await wait("queue count") { listener.waiting == 2 }
         let started = speechAfterRelaunch.audioCount
         let spoken = speechAfterRelaunch.spoken
         await listener.skipQueue()
         assert(listener.active == nil && listener.activity.isEmpty && speechAfterRelaunch.pending == nil)
+        try await wait("skip empties the queue") { listener.waiting == 0 }
         assert(listener.listening && listener.connection == "Listening" && listener.macOnly)
         speechAfterRelaunch.hold = false
         // Server timestamps have millisecond precision.
@@ -418,6 +421,8 @@ enum Integration {
         let backlog = try await send("Queued across reconnect")
         _ = try await post("/test/drop", [:])
         try await wait("offline before skip") { listener.connection != "Listening" }
+        assert(listener.waiting == 0)
+        try await wait("queue count after reconnect") { listener.waiting == 1 }
         await listener.skipQueue()
         assert(listener.activity.isEmpty && listener.listening)
         listener.stop()

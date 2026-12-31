@@ -51,6 +51,28 @@ export function createDeliveryService({
 
   function pump(deviceId) {
     expire();
+    deliverNext(deviceId);
+    sendQueue(deviceId);
+  }
+
+  // Deliveries go out one at a time, so a listener can't count the rest itself.
+  function sendQueue(deviceId) {
+    const ws = clients.get(deviceId);
+    if (!ws?.showsQueue || ws.readyState !== WebSocket.OPEN) return;
+    const { waiting } = db
+      .prepare(
+        `
+      SELECT COUNT(*) AS waiting FROM deliveries
+      WHERE device_id=? AND status='queued' AND silent=0 AND message_id IS NOT ?
+    `,
+      )
+      .get(deviceId, ws.inflight ?? null);
+    if (waiting === ws.waiting) return;
+    ws.waiting = waiting;
+    ws.send(JSON.stringify({ type: 'queue', waiting }));
+  }
+
+  function deliverNext(deviceId) {
     const ws = clients.get(deviceId);
     if (!ws || ws.readyState !== WebSocket.OPEN || ws.inflight) return;
     const message = db
@@ -221,6 +243,7 @@ export function createDeliveryService({
       ws.controls = headers['x-audio-controls'] === '1';
       ws.mode = mode;
     }
+    ws.showsQueue = headers['x-audio-queue'] === '1';
     const previous = clients.get(deviceId);
     if (previous) {
       logger('ws_replaced', {

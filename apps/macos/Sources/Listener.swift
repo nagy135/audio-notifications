@@ -24,6 +24,8 @@ import Foundation
                 return message
             }
     }
+    /// Notifications that will play after the current one. The server counts them.
+    @Published private(set) var waiting = 0
     @Published private(set) var replayID: String?
     @Published private(set) var replayError = ""
     @Published private(set) var historyError = ""
@@ -169,6 +171,7 @@ import Foundation
             skipThrough = Date().timeIntervalSince1970 * 1000
             defaults.set(skipThrough, forKey: "skipThrough-\(credentials.deviceId)")
         }
+        waiting = 0
         guard let message = active else { stopReplay(); return }
         playbackTask?.cancel()
         output.stop()
@@ -213,6 +216,7 @@ import Foundation
         networkTask = nil
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
+        waiting = 0
         cancelPlayback()
         connection = credentials == nil ? "Not paired" : "Stopped"
     }
@@ -230,6 +234,7 @@ import Foundation
                 var request = URLRequest(url: components.url!)
                 request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
                 request.setValue(mode, forHTTPHeaderField: "X-Audio-Mode")
+                request.setValue("1", forHTTPHeaderField: "X-Audio-Queue")
                 if !listening { request.setValue("true", forHTTPHeaderField: "X-Audio-Paused") }
                 request.timeoutInterval = 15
                 let ws = api.session.webSocketTask(with: request)
@@ -272,6 +277,9 @@ import Foundation
                         if let command = try? JSONDecoder().decode(PlaybackCommand.self, from: data) {
                             apply(command)
                         }
+                    } else if envelope.type == "queue" {
+                        struct Queue: Decodable { let waiting: Int }
+                        waiting = max(0, try JSONDecoder().decode(Queue.self, from: data).waiting)
                     } else if envelope.type == "message" {
                         let message = try JSONDecoder().decode(IncomingMessage.self, from: data)
                         guard !message.id.isEmpty, !message.text.isEmpty, message.text.count <= 2000,
@@ -297,7 +305,7 @@ import Foundation
             }
             heartbeat?.cancel()
             current?.cancel(with: .goingAway, reason: nil)
-            if socket === current { socket = nil }
+            if socket === current { socket = nil; waiting = 0 }
             guard !Task.isCancelled, networkTask != nil else { return }
             do { try await Task.sleep(nanoseconds: UInt64(retry * 1_000_000_000)) } catch { return }
             retry = min(retry * 2, 30)

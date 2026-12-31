@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 // Run in a Mac login session. This uses a test window and no real pairing.
@@ -91,8 +92,9 @@ enum EdgeTabTests {
                                 isMicrophoneInUse: { false })
         var threadURL: URL?
         var opened = [URL]()
+        let waiting = CurrentValueSubject<Int, Never>(0)
         let tab = EdgeTab(window: window, listener: listener, defaults: defaults, visibleFrame: { screen },
-                          playingThread: { threadURL }, openURL: { opened.append($0) })
+                          playingThread: { threadURL }, waiting: waiting.eraseToAnyPublisher(), openURL: { opened.append($0) })
         func find(_ label: String, in view: NSView) -> NSButton? {
             if let button = view as? NSButton, button.toolTip == label { return button }
             return view.subviews.lazy.compactMap { find(label, in: $0) }.first
@@ -371,6 +373,72 @@ enum EdgeTabTests {
         finish()
         precondition(tab.frame == collapsed)
         print("PASS: T3 key geometry, hover, thread link, minimize while playing and plain fallback")
+
+        // The badge counts waiting notifications without a hover and never changes the tab itself.
+        let badge = app.windows.first { $0 is QueueBadge }!
+        func badgeCorner() -> NSPoint { NSPoint(x: badge.frame.maxX - 9, y: badge.frame.minY + 9) }
+        precondition(!badge.isVisible)
+        waiting.send(1)
+        precondition(badge.isVisible && badge.ignoresMouseEvents && tab.frame == collapsed)
+        precondition(badge.frame.size == NSSize(width: 16, height: 16))
+        precondition(badgeCorner() == NSPoint(x: collapsed.minX, y: collapsed.maxY))
+        func badgeImage() -> Data {
+            let view = badge.contentView!
+            let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            return bitmap.tiffRepresentation!
+        }
+        let one = badgeImage()
+        waiting.send(2)
+        precondition(badgeImage() != one && badge.frame.width == 16)
+        threadURL = URL(string: "t3code://threads/mac/one")
+        play(record)
+        precondition(tab.frame == linked && badgeCorner() == NSPoint(x: linked.minX, y: linked.maxY),
+                     "The badge must move up to the playback buttons")
+        if let path = ProcessInfo.processInfo.environment["BADGE_SHOT"] {
+            for (panel, name) in [(tab as NSWindow, "tab"), (badge, "badge")] {
+                let shot = capture(.null, 8, UInt32(panel.windowNumber), 1)!.takeRetainedValue()
+                try! NSBitmapImageRep(cgImage: shot).representation(using: .png, properties: [:])!
+                    .write(to: URL(fileURLWithPath: path + "-" + name + ".png"))
+            }
+        }
+        tab.mouseEntered(with: enter)
+        settle()
+        precondition(badgeCorner() == NSPoint(x: linked.minX, y: linked.maxY), "Hovering must not move the badge")
+        tab.mouseExited(with: exit)
+        settle()
+        waiting.send(120)
+        precondition(badge.frame.width > 16 && badgeCorner() == NSPoint(x: linked.minX, y: linked.maxY),
+                     "Long numbers must grow away from the buttons")
+        waiting.send(2)
+        threadURL = nil
+        finish()
+        precondition(badgeCorner() == NSPoint(x: collapsed.minX, y: collapsed.maxY))
+        tab.toggleRecentPlayouts()
+        settle()
+        precondition(badgeCorner() == NSPoint(x: collapsed.minX - 300, y: collapsed.maxY), "The badge must follow the open drawer")
+        tab.toggleRecentPlayouts()
+        settle()
+        partway { tab.setShown(false) }
+        precondition(!badge.isVisible, "The badge must not float beside a sliding tab")
+        settle()
+        waiting.send(3)
+        precondition(!badge.isVisible)
+        tab.setShown(true)
+        settle()
+        precondition(badge.isVisible)
+        tab.setMinimized(true)
+        precondition(badge.isVisible && badgeCorner() == NSPoint(x: collapsed.maxX - 4, y: collapsed.maxY))
+        tab.setShown(false)
+        precondition(!badge.isVisible)
+        tab.setShown(true)
+        precondition(badge.isVisible)
+        strip.performClick(nil)
+        settle()
+        precondition(tab.frame == collapsed && badgeCorner() == NSPoint(x: collapsed.minX, y: collapsed.maxY))
+        waiting.send(0)
+        precondition(!badge.isVisible && tab.frame == collapsed)
+        print("PASS: queue badge placement during playback, hover, drawer, minimize and app switch")
 
         // The history button opens a drawer that pushes the tab away from the screen edge.
         let history = find("Recent playouts", in: tab.contentView!)!

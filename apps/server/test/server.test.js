@@ -1152,3 +1152,56 @@ test('only the authorized phone controls the live Mac, with confirmed state and 
   });
   assert.equal((await other.next()).id, targeted.body.id);
 });
+
+test('a Mac that shows its queue gets the number of audible messages behind the current one', async (t) => {
+  let time = Date.now();
+  const { api, pair, listen } = await setup(t, {
+    now: () => time,
+    heartbeatIntervalMs: 50,
+  });
+  const mac = await pair();
+  const options = modeHeaders(mac, 'mac-only');
+  options.headers['X-Audio-Queue'] = '1';
+  const send = async (text, ttlSeconds) =>
+    (await api('/v1/messages', { text, ttlSeconds })).body.id;
+  let desktop = listen(mac, options);
+  const ack = (id) =>
+    desktop.ws.send(JSON.stringify({ type: 'ack', id, status: 'spoken' }));
+  const queue = async (waiting) =>
+    assert.deepEqual(await desktop.next(), { type: 'queue', waiting });
+  assert.equal((await desktop.next()).type, 'ready');
+  await queue(0);
+  const first = await send('first', 300);
+  assert.equal((await desktop.next()).id, first);
+  const second = await send('second', 300);
+  await queue(1);
+  const third = await send('third', 300);
+  await queue(2);
+  await send('expires while waiting', 10);
+  await queue(3);
+  time += 11_000;
+  await queue(2);
+  ack(first);
+  assert.equal((await desktop.next()).id, second);
+  await queue(1);
+  desktop.ws.terminate();
+  await once(desktop.ws, 'close');
+  desktop = listen(mac, options);
+  assert.equal((await desktop.next()).type, 'ready');
+  assert.equal((await desktop.next()).id, second);
+  await queue(1);
+  // Pausing returns the current message to the queue. New ones become history.
+  desktop.ws.send(JSON.stringify({ type: 'mode', mode: 'away', paused: true }));
+  await queue(2);
+  const copy = await send('while paused', 300);
+  assert.equal((await desktop.next()).id, copy);
+  desktop.ws.send(JSON.stringify({ type: 'ack', id: copy, status: 'silent' }));
+  desktop.ws.send(
+    JSON.stringify({ type: 'mode', mode: 'mac-only', paused: false }),
+  );
+  assert.equal((await desktop.next()).id, second);
+  await queue(1);
+  ack(second);
+  assert.equal((await desktop.next()).id, third);
+  await queue(0);
+});

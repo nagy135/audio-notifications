@@ -161,6 +161,11 @@ up above the waveform automatically. Click it to stop playback and skip queued
 notifications, just like **Command-Option-Shift-M**. The button disappears when
 playback pauses or ends. It stays hidden while the tab is minimized.
 
+A yellow badge on the tab's upper left corner counts the notifications waiting behind
+the current one. It needs no hover, also shows beside the minimized strip and
+disappears when nothing is waiting. While paused, it counts everything that will play
+on resume. It needs a server that sends `queue` frames.
+
 When the playing notification came from a T3 Code thread, a **T3** key appears to
 the left of the stop button. Click it to open that thread in T3 Code. Speech
 keeps playing.
