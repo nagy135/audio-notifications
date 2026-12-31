@@ -22,14 +22,17 @@ trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/Audio Notifications.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 xcrun swiftc Helpers/ToggleMarker.swift -o "$APP/Contents/MacOS/ToggleMarker" \
-    -target "$(uname -m)-apple-macosx13.0" -O
-xcrun swiftc -parse-as-library Sources/*.swift Pairing/Protocol.swift \
+    -target "$(uname -m)-apple-macosx13.0" -O & marker=$!
+xcrun swift scripts/make-icon.swift "$STAGE" & icon=$!
+# swiftc compiles one file at a time unless told otherwise.
+xcrun swiftc -j "$(sysctl -n hw.logicalcpu)" -parse-as-library Sources/*.swift Pairing/Protocol.swift \
     -o "$APP/Contents/MacOS/AudioNotifications" \
     -target "$(uname -m)-apple-macosx13.0" \
     -framework AppKit -framework SwiftUI -framework AVFoundation -framework Security -O
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 plutil -insert PairingSigner -string "$IDENTITY" "$APP/Contents/Info.plist"
-xcrun swift scripts/make-icon.swift "$STAGE"
+wait "$marker"
+wait "$icon"
 iconutil -c icns "$STAGE/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
 
 scripts/build-pairing.sh "$APP" "$IDENTITY" "$INSTALLED" "$PWD/build/Audio Notifications.app"
