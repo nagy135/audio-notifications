@@ -245,15 +245,14 @@ import QuartzCore
         showStripIfMinimized()
     }
 
-    /// Put the badge on the upper left corner of the waveform, or of the playback buttons above it.
+    /// Put the badge on the waveform's upper right corner, where playback and hover never move it.
+    /// The minimized strip is too narrow, so there it reaches out to the left.
     private func placeBadge() {
         guard badge.count > 0, showing, settled else {
             badge.orderOut(nil)
             return
         }
-        let playback = topDrawer.isHidden ? 0 : topDrawer.frame.height
-        let width = playback > 0 ? topDrawer.frame.width : minimized ? frame.width : button.frame.width
-        badge.place(at: NSPoint(x: frame.maxX - width, y: frame.minY + lowerTab.frame.height + playback))
+        badge.place(right: minimized ? frame.minX + 9 : frame.maxX - 1, top: frame.minY + lowerTab.frame.height)
     }
 
     private func setThread(_ url: URL?) {
@@ -697,8 +696,8 @@ import QuartzCore
 /// without changing where the tab takes clicks.
 @MainActor final class QueueBadge: NSPanel {
     private static let height: CGFloat = 16
-    // How far the badge covers the tab, sideways and down. Clear of every icon.
-    private static let overlap = NSSize(width: 9, height: 9)
+    // How far the badge reaches below the waveform's top. Clear of its icon and the stop button's.
+    private static let overlap: CGFloat = 9
     private let label = BadgeView()
     var count = 0 {
         didSet { label.text = count > 99 ? "99+" : String(count) }
@@ -720,11 +719,10 @@ import QuartzCore
         contentView = label
     }
 
-    func place(at corner: NSPoint) {
-        // Longer numbers grow away from the tab.
+    func place(right: CGFloat, top: CGFloat) {
+        // Longer numbers grow to the left, never onto a display beside this one.
         let width = max(Self.height, (label.textSize.width + 8).rounded(.up))
-        setFrame(NSRect(x: corner.x + Self.overlap.width - width, y: corner.y - Self.overlap.height,
-                        width: width, height: Self.height), display: true)
+        setFrame(NSRect(x: right - width, y: top - Self.overlap, width: width, height: Self.height), display: true)
         if !isVisible { orderFrontRegardless() }
     }
 }
