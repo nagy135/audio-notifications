@@ -15,10 +15,12 @@ import Foundation
     var playouts: [HistoryMessage] {
         let spoken = receipts?.spokenIDs ?? []
         let colors = HistoryMessage.threadColors(messages)
+        let environments = HistoryMessage.threadEnvironments(messages)
         return messages.lazy.filter { $0.id == self.active?.id || spoken.contains($0.id) }
             .prefix(Self.playoutLimit).map { message in
                 var message = message
                 message.colorIndex = message.threadId.flatMap { colors[$0] }
+                message.environmentId = message.environmentId ?? message.threadId.flatMap { environments[$0] }
                 return message
             }
     }

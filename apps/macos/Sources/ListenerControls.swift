@@ -13,6 +13,7 @@ struct ListenerControls: View {
                         Image(systemName: "stop.fill").foregroundStyle(Color(nsColor: .systemOrange))
                     }
                 }
+                .pointingHand()
                 .accessibilityLabel("Skip current and queued notifications")
                 .help("Skip current and queued notifications (⌥⇧⌘M)")
             }
@@ -30,6 +31,7 @@ struct ListenerControls: View {
                     Image(systemName: "speaker.slash.fill")
                 }
             }
+            .pointingHand()
             .keyboardShortcut("p", modifiers: [.command, .shift])
             .accessibilityLabel(listener.listening ? "Pause listening" : "Resume listening")
             .help(listener.listening ? "Pause listening (⇧⌘P)" : "Resume listening (⇧⌘P)")
@@ -39,6 +41,7 @@ struct ListenerControls: View {
                     Image(systemName: "laptopcomputer")
                 }
             }
+            .pointingHand()
             .accessibilityLabel("Mac only")
             .accessibilityValue(listener.macOnly ? "On" : "Off")
             .help(listener.macOnly ? "Turn off Mac only" : "Turn on Mac only")

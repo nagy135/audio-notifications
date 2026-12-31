@@ -79,6 +79,7 @@ private struct SettingsButton: View {
             Image(systemName: "slider.horizontal.3").frame(width: 28, height: 24)
         }
         .buttonStyle(.borderless)
+        .pointingHand()
         .accessibilityLabel("Playback and connection settings")
         .help("Playback and connection settings")
         .disabled(listener.credentials == nil)
@@ -103,9 +104,9 @@ private struct PlaybackSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Playback").font(.headline)
-            Toggle(isOn: $listener.useKokoro) { HStack { Text("Use Kokoro"); Spacer() } }
+            row("Use Kokoro", isOn: $listener.useKokoro)
                 .help("Use the Kokoro Sarah voice, with macOS speech as a fallback")
-            Toggle(isOn: $mute.enabled) { HStack { Text("Mute other apps while speaking"); Spacer() } }
+            row("Mute other apps while speaking", isOn: $mute.enabled)
                 .disabled(!SpeechMute.supported)
                 .help("Temporarily silence other apps during speech and replay. Media keeps playing.")
             if mute.enabled || !SpeechMute.supported {
@@ -122,10 +123,19 @@ private struct PlaybackSettings: View {
                     Spacer()
                     Image(systemName: "chevron.right").foregroundStyle(.secondary)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).pointingHand()
         }
         .toggleStyle(.switch).controlSize(.small)
         .padding(16).frame(width: 300)
+    }
+
+    /// Only the switch takes clicks, so only the switch gets the hand.
+    private func row(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title).accessibilityHidden(true)
+            Spacer()
+            Toggle(title, isOn: isOn).labelsHidden().pointingHand()
+        }
     }
 }
 
@@ -164,12 +174,13 @@ private struct PairingView: View {
             }
             HStack {
                 if listener.credentials != nil {
-                    Button("Cancel", action: settings).keyboardShortcut(.cancelAction)
+                    Button("Cancel", action: settings).keyboardShortcut(.cancelAction).pointingHand()
                 }
                 Spacer()
                 Button(listener.pairing ? "Pairing…" : "Pair & listen", action: pair)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
+                    .pointingHand()
                     .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || listener.pairing)
             }
         }

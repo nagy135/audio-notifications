@@ -168,7 +168,8 @@ Hovering also reveals a small history button above the waveform, or above the st
 button during playback. Click it to push the tab left and slide out a drawer with the
 last five messages spoken on this Mac. Skipped messages and silent copies are only in
 the full history. Click the play button beside a message to replay it, or rest the
-pointer on its text to read all of it. The history button becomes an X that stays
+pointer on its text to read all of it. The **T3** key opens the message's thread in
+T3 Code. The history button becomes an X that stays
 visible and closes the drawer. Opening the app or minimizing the tab also closes it.
 
 Hovering also slides out a chevron on the left of the waveform. Click it to minimize
@@ -177,10 +178,10 @@ strip is mint while listening, blue when **Mac only** is on and orange when paus
 Hover over it to widen it, then click to restore the tab. The tab stays minimized
 across app switches and launches. Notifications keep playing.
 
-While hovered, the tab uses the private WindowServer connection property
+While hovered, the tab and its drawer use the private WindowServer connection property
 `SetsCursorInBackground` to show a pointing hand without taking focus. If a
 macOS update removes this option, the highlight and click still work.
-Reduce Motion disables the slide.
+Every button in the app shows the pointing hand. Reduce Motion disables the slide.
 
 ## Controls and behavior
 
@@ -222,6 +223,9 @@ of **Status** during speech or replay and also skips queued notifications.
   message text to open details. During replay, the play button changes to Stop.
   Replay works while paused or offline and leaves delivery receipts and history
   unchanged. Closing details or receiving a new notification stops replay.
+- Click the **T3** key on a message or in its details to open the thread in T3 Code.
+  The app saves the thread's T3 Code environment with each message. Older messages
+  get the key once their thread sends a new one. Messages from elsewhere have no key.
 - Network failures retry automatically with delays from one to thirty seconds.
   Wake from system sleep restarts the connection. Revocation or a replacement
   connection stops retries and displays an explanation.

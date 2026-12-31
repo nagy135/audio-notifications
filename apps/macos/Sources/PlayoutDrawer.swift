@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor final class PlayoutDrawer: NSPanel {
     static let size = NSSize(width: 300, height: CGFloat(Listener.playoutLimit) * PlayoutList.rowHeight)
 
-    init(listener: Listener) {
+    init(listener: Listener, openURL: @escaping (URL) -> Void) {
         super.init(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         title = "Recent playouts"
@@ -21,12 +21,17 @@ import SwiftUI
         // The panel grows from the screen edge and uncovers content of a fixed size, so nothing
         // is ever drawn on a display to the right.
         let clip = NSView(frame: NSRect(origin: .zero, size: Self.size))
-        let list = FirstClickHostingView(rootView: PlayoutList(listener: listener))
+        let list = FirstClickHostingView(rootView: PlayoutList(listener: listener, openURL: openURL))
         list.sizingOptions = []
         list.autoresizingMask = []
         list.frame = clip.bounds
         clip.addSubview(list)
         contentView = clip
+    }
+
+    override func orderOut(_ sender: Any?) {
+        super.orderOut(sender)
+        HandCursor.hide(in: self)
     }
 }
 
@@ -38,6 +43,7 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 private struct PlayoutList: View {
     static let rowHeight: CGFloat = 66
     @ObservedObject var listener: Listener
+    let openURL: (URL) -> Void
 
     var body: some View {
         let playouts = listener.playouts
@@ -67,6 +73,7 @@ private struct PlayoutList: View {
                 .frame(width: PlayoutDrawer.size.width + 12)
         }
         .environment(\.colorScheme, .dark)
+        .environment(\.openURL, OpenURLAction { openURL($0); return .handled })
     }
 
     private func row(_ message: HistoryMessage) -> some View {
@@ -86,6 +93,7 @@ private struct PlayoutList: View {
                     .help(message.displayText)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let url = message.threadURL { ThreadLinkButton(url: url) }
             if listener.active?.id == message.id {
                 Image(systemName: "waveform").foregroundStyle(color).frame(width: 34, height: 34)
                     .accessibilityLabel("Playing notification")
@@ -96,6 +104,7 @@ private struct PlayoutList: View {
                         .frame(width: 34, height: 34).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .pointingHand()
                 .disabled(listener.active != nil)
                 .accessibilityLabel(replaying ? "Stop replay" : "Replay message")
                 .help(replaying ? "Stop replay" : "Replay message")

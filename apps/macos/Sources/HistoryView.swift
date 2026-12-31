@@ -11,6 +11,25 @@ func ink(_ index: Int?, _ scheme: ColorScheme) -> Color {
                  blue: Double(value & 255) / 255)
 }
 
+/// The edge tab's T3 key for a saved message.
+struct ThreadLinkButton: View {
+    let url: URL
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button { openURL(url) } label: {
+            Text("T3").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 26, height: 22)
+                .background(Color(nsColor: TabArtwork.teal), in: RoundedRectangle(cornerRadius: 6))
+                .frame(width: 32, height: 34).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointingHand()
+        .accessibilityLabel("Open thread in T3 Code")
+        .help("Open thread in T3 Code")
+    }
+}
+
 struct HistoryView: View {
     @ObservedObject var listener: Listener
     @State private var mode: HistoryMode = .project
@@ -33,7 +52,7 @@ struct HistoryView: View {
                         .onExitCommand { query = ""; searching = false }
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).accessibilityLabel("Clear search")
+                            .buttonStyle(.plain).pointingHand().accessibilityLabel("Clear search")
                     }
                 }
                 .padding(.horizontal, 10).frame(height: 32)
@@ -42,7 +61,7 @@ struct HistoryView: View {
                 Picker("History view", selection: $mode) {
                     ForEach(HistoryMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .labelsHidden().pickerStyle(.segmented).fixedSize()
+                .labelsHidden().pickerStyle(.segmented).fixedSize().pointingHand()
             }
             .padding(.horizontal, 20).padding(.bottom, 14)
             .background(Button("Find") { searching = true }.keyboardShortcut("f").hidden())
@@ -134,6 +153,7 @@ private struct GroupRows: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .pointingHand()
             .disabled(filtering)
             .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
         }
@@ -185,8 +205,10 @@ private struct MessageRow: View {
                 .padding(.leading, 42).padding(.vertical, 9)
                 .contentShape(Rectangle())
             }
+            .pointingHand()
             .accessibilityHint("Open full message and replay controls")
 
+            if let url = message.threadURL { ThreadLinkButton(url: url) }
             if live {
                 Image(systemName: "waveform")
                     .foregroundStyle(color)
@@ -199,6 +221,7 @@ private struct MessageRow: View {
                         .frame(width: 36, height: 32)
                         .contentShape(Rectangle())
                 }
+                .pointingHand()
                 .disabled(activeID != nil)
                 .accessibilityLabel(replaying ? "Stop replay" : "Replay message")
                 .help(replaying ? "Stop replay" : "Replay message")
@@ -260,10 +283,14 @@ struct MessageDetail: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(ink(record.colorIndex, .light))
+                .pointingHand()
                 .disabled(listener.active != nil)
                 if !listener.activity.isEmpty { Text(listener.activity).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                if let url = record.threadURL {
+                    ThreadLinkButton(url: url)
+                }
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).pointingHand()
             }.controlSize(.large)
         }
         .padding(24).frame(width: 470)

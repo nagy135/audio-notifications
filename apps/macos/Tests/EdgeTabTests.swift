@@ -15,7 +15,8 @@ import SwiftUI
                     ("d", "Image upload", "Uploads over ten megabytes work again."),
                     ("e", "Checkout tests", "All 48 tests pass now. The flaky one was waiting for a banner that no longer exists, so I removed that step.")]
         for (index, (id, thread, text)) in rows.enumerated() {
-            let message = IncomingMessage(type: "message", id: id, text: text, expiresAt: 0, threadId: thread, threadTitle: thread)
+            let message = IncomingMessage(type: "message", id: id, text: text, expiresAt: 0, threadId: id == "d" ? "uploads" : thread,
+                                          threadTitle: thread, environmentId: ["c", "d"].contains(id) ? "mac" : nil)
             _ = try! history.insert(HistoryMessage(message, at: Date().addingTimeInterval(Double(index - 7) * 900)))
             if id != "silent" { try! receipts.save(Receipt(id: id, status: "spoken", error: nil)) }
         }
@@ -379,6 +380,36 @@ import SwiftUI
         click(NSPoint(x: 277, y: 231))
         wait(0.2)
         precondition(listener.replayID == nil)
+        // The T3 key sits left of the play button on rows with a known T3 thread.
+        opened = []
+        click(NSPoint(x: 241, y: 231))
+        click(NSPoint(x: 241, y: 297))
+        click(NSPoint(x: 241, y: 99))
+        precondition(opened.map(\.absoluteString) == ["t3code://threads/mac/uploads", "t3code://threads/mac/Checkout%20tests"],
+                     "Older and newer messages share their thread's link, others have none")
+        precondition(listener.replayID == nil && tab.historyOpen && !app.isActive && !drawer.isKeyWindow)
+        // Every drawer button shows the hand while another app is active, even next to the tab.
+        func hands(in view: NSView) -> [HandView] {
+            (view as? HandView).map { [$0] } ?? view.subviews.flatMap(hands)
+        }
+        let areas = hands(in: drawer.contentView!)
+        precondition(areas.count == 8, "Five play buttons and three T3 keys")
+        for area in areas {
+            area.mouseEntered(with: enter)
+            precondition(NSCursor.current == .pointingHand && systemShowsHand())
+            area.mouseExited(with: exit)
+            precondition(NSCursor.current != .pointingHand)
+        }
+        tab.mouseEntered(with: enter)
+        areas[0].mouseEntered(with: enter)
+        tab.mouseExited(with: exit)
+        precondition(NSCursor.current == .pointingHand, "Leaving the tab must not clear the drawer's hand")
+        areas[0].enabled = false
+        precondition(NSCursor.current != .pointingHand)
+        areas[0].mouseMoved(with: enter)
+        precondition(NSCursor.current != .pointingHand, "Disabled buttons keep the arrow")
+        areas[0].enabled = true
+        wait(0.25)
         history.performClick(nil)
         wait(0.4)
         precondition(!drawer.isVisible && tab.frame == collapsed && history.toolTip == "Recent playouts" && image(of: history) == clock)

@@ -81,7 +81,17 @@ import SQLite3
         let savedRows = try HistoryStore(directory: legacy).all()
         assert(savedRows.map(\.id) == ["4", "old"] && savedRows[1].text == "Saved")
         assert(savedRows[0].projectId == "p1" && savedRows[0].projectName == "Audio" && savedRows[1].projectName == nil)
-        print("PASS: history migration, project search, project grouping and arrival order")
+        assert(savedRows.allSatisfy { $0.environmentId == nil && $0.threadURL == nil })
+        // A later delivery supplies the environment for the whole thread, and only for that thread.
+        var linked = rows
+        linked[0].environmentId = "mac:1"
+        let reopened = try HistoryStore(directory: root.appendingPathComponent("linked"))
+        for row in linked.reversed() { _ = try reopened.insert(row) }
+        let links = HistoryDay.timeline(try reopened.all(), query: "", mode: .arrival, calendar: calendar)
+            .flatMap(\.groups).flatMap(\.messages).map { $0.threadURL?.absoluteString }
+        let first = "t3code://threads/mac%3A1/first"
+        assert(links == [first, nil, first, nil, nil, first, first])
+        print("PASS: history migration, thread links, project search, project grouping and arrival order")
 
         let store = try HistoryStore(directory: root)
         for index in 0..<205 { _ = try store.insert(entry(String(index), nil, 0)) }
@@ -247,6 +257,7 @@ import SQLite3
         let recorded = listener.messages.first { $0.id == kokoro }!
         assert(recorded.projectId == "p1" && recorded.projectName == "Audio")
         assert(recorded.threadTitle == "Mac build" && recorded.threadId == "thread-1")
+        assert(recorded.threadURL?.absoluteString == "t3code://threads/mac%3A1/thread-1", "Links must survive a relaunch")
         assert(listener.historyError.isEmpty && !listener.mute.enabled)
         speechAfterRelaunch.failSpeech = false
         listener.useKokoro = true

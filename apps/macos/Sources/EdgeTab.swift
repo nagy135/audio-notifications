@@ -71,7 +71,7 @@ import QuartzCore
         let historyFrame = NSRect(x: 0, y: 0, width: frame.width, height: 20)
         history = TabButton(frame: historyFrame)
         historyCell = NSView(frame: historyFrame.offsetBy(dx: 0, dy: frame.height))
-        historyDrawer = PlayoutDrawer(listener: listener)
+        historyDrawer = PlayoutDrawer(listener: listener, openURL: openURL)
         speaker = TabButton(frame: speakerFrame.offsetBy(dx: 0, dy: speakerFrame.height))
         laptop = TabButton(frame: speakerFrame)
         let height = 2 * speakerFrame.height
@@ -495,15 +495,13 @@ import QuartzCore
     private func clearHover() {
         guard hovered else { return }
         hovered = false
-        if NSCursor.current == .pointingHand { NSCursor.arrow.set() }
-        BackgroundCursor.setEnabled?(false)
+        HandCursor.hide(for: self)
     }
 
     private func setHovered(_ inside: Bool) {
         if inside {
             guard !ignoresMouseEvents else { return }
-            if !hovered { BackgroundCursor.setEnabled?(true) }
-            NSCursor.pointingHand.set()
+            HandCursor.show(for: self)
         }
         guard hovered != inside else { return }
         if inside { hovered = true } else { clearHover() }
@@ -623,29 +621,8 @@ import QuartzCore
     }
 }
 
-// AppKit only sets the inactive app's local cursor. Resolve this private
-// WindowServer option at runtime so a missing symbol leaves normal AppKit
-// behavior intact. It affects only this process's connection.
-@MainActor private enum BackgroundCursor {
-    private typealias MainConnection = @convention(c) () -> Int32
-    private typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFBoolean) -> Int32
-
-    static let setEnabled: ((Bool) -> Void)? = {
-        guard let handle = dlopen(nil, RTLD_LAZY) else { return nil }
-        defer { dlclose(handle) }
-        guard let getID = dlsym(handle, "CGSMainConnectionID"),
-              let setProperty = dlsym(handle, "CGSSetConnectionProperty") else { return nil }
-        let connection = unsafeBitCast(getID, to: MainConnection.self)
-        let set = unsafeBitCast(setProperty, to: SetProperty.self)
-        return { enabled in
-            let id = connection()
-            _ = set(id, id, "SetsCursorInBackground" as CFString, enabled ? kCFBooleanTrue : kCFBooleanFalse)
-        }
-    }()
-}
-
 private class TabButton: NSButton {
-    static let teal = NSColor(srgbRed: 0.025, green: 0.36, blue: 0.38, alpha: 1)
+    static let teal = TabArtwork.teal
     var selected = false {
         didSet { needsDisplay = true }
     }
@@ -786,6 +763,7 @@ private final class WaveformButton: HoverButton {
 enum TabArtwork {
     static let mint = NSColor(srgbRed: 0.38, green: 0.95, blue: 0.87, alpha: 1)
     static let blue = NSColor(srgbRed: 0.32, green: 0.70, blue: 1, alpha: 1)
+    static let teal = NSColor(srgbRed: 0.025, green: 0.36, blue: 0.38, alpha: 1)
     static let idle = NSColor(srgbRed: 0.05, green: 0.125, blue: 0.185, alpha: 0.94)
 
     private static func drawLaptop(around center: NSPoint, color: NSColor) {

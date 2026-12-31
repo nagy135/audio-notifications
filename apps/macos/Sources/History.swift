@@ -7,9 +7,12 @@ struct HistoryMessage: Identifiable {
     let text: String
     let threadId: String?
     let threadTitle: String?
+    var environmentId: String?
     var projectId: String?
     var projectName: String?
     var colorIndex: Int?
+
+    var threadURL: URL? { T3Link.url(environmentId: environmentId, threadId: threadId) }
 
     var displayText: String {
         guard let threadTitle, !threadTitle.isEmpty else { return text }
@@ -25,6 +28,7 @@ struct HistoryMessage: Identifiable {
         text = message.text
         threadId = message.threadId
         threadTitle = message.threadTitle
+        environmentId = message.environmentId
         projectId = message.projectId
         projectName = message.projectName
     }
@@ -36,6 +40,15 @@ struct HistoryMessage: Identifiable {
             if let id = message.threadId, colors[id] == nil { colors[id] = colors.count }
         }
         return colors
+    }
+
+    /// The latest known T3 Code environment of each thread. Older messages can inherit it.
+    static func threadEnvironments(_ newestFirst: [Self]) -> [String: String] {
+        var environments = [String: String]()
+        for message in newestFirst {
+            if let id = message.threadId, environments[id] == nil { environments[id] = message.environmentId }
+        }
+        return environments
     }
 
     init(row: OpaquePointer) {
@@ -50,6 +63,7 @@ struct HistoryMessage: Identifiable {
         threadTitle = string(4)
         projectId = string(5)
         projectName = string(6)
+        environmentId = string(7)
     }
 }
 
@@ -70,6 +84,7 @@ struct HistoryDay: Identifiable {
     static func timeline(_ newestFirst: [HistoryMessage], query: String, mode: HistoryMode, calendar: Calendar = .current) -> [Self] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let colors = HistoryMessage.threadColors(newestFirst)
+        let environments = HistoryMessage.threadEnvironments(newestFirst)
         var projects = [String: HistoryMessage]()
         for message in newestFirst.reversed() {
             if let id = message.threadId, message.projectName != nil { projects[id] = message }
@@ -80,6 +95,7 @@ struct HistoryDay: Identifiable {
         for var message in newestFirst {
             if let thread = message.threadId {
                 message.colorIndex = colors[thread]
+                message.environmentId = message.environmentId ?? environments[thread]
                 // Older messages can inherit a project from a later delivery in the same thread.
                 if message.projectName == nil, let known = projects[thread] {
                     message.projectId = known.projectId
@@ -143,7 +159,7 @@ final class HistoryStore {
             )
             """
         guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else { throw Self.failure }
-        for column in ["project_id", "project_name"] {
+        for column in ["project_id", "project_name", "environment_id"] {
             if sqlite3_table_column_metadata(db, nil, "messages", column, nil, nil, nil, nil, nil) != SQLITE_OK {
                 let sql = "ALTER TABLE messages ADD COLUMN \(column) TEXT"
                 guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw Self.failure }
@@ -161,12 +177,12 @@ final class HistoryStore {
 
     func insert(_ message: HistoryMessage) throws -> Bool {
         let statement = try prepare("""
-            INSERT INTO messages (id, received_at, body, thread_id, thread_title, project_id, project_name)
-            VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
+            INSERT INTO messages (id, received_at, body, thread_id, thread_title, project_id, project_name, environment_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
             """)
         defer { sqlite3_finalize(statement) }
         for (index, value) in [(1, message.id), (3, message.text), (4, message.threadId), (5, message.threadTitle),
-                               (6, message.projectId), (7, message.projectName)] {
+                               (6, message.projectId), (7, message.projectName), (8, message.environmentId)] {
             if let value {
                 let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
                 guard sqlite3_bind_text(statement, Int32(index), value, Int32(value.utf8.count), transient) == SQLITE_OK
@@ -179,7 +195,7 @@ final class HistoryStore {
     }
 
     func all() throws -> [HistoryMessage] {
-        let statement = try prepare("SELECT id, received_at, body, thread_id, thread_title, project_id, project_name FROM messages ORDER BY seq DESC")
+        let statement = try prepare("SELECT id, received_at, body, thread_id, thread_title, project_id, project_name, environment_id FROM messages ORDER BY seq DESC")
         defer { sqlite3_finalize(statement) }
         var result = [HistoryMessage]()
         while true {

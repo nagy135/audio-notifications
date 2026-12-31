@@ -80,8 +80,13 @@ struct IncomingMessage: Decodable {
     var projectId: String? = nil
     var projectName: String? = nil
     var silent: Bool? = nil
+    var threadURL: URL? { T3Link.url(environmentId: environmentId, threadId: threadId) }
+    var expired: Bool { expiresAt <= Date().timeIntervalSince1970 * 1000 }
+}
+
+enum T3Link {
     /// Opens the conversation in T3 Code. Nil for threads from elsewhere.
-    var threadURL: URL? {
+    static func url(environmentId: String?, threadId: String?) -> URL? {
         // Escape separators so an ID always stays one path segment.
         let ids = [environmentId, threadId].compactMap {
             $0?.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_")))
@@ -89,5 +94,4 @@ struct IncomingMessage: Decodable {
         guard ids.count == 2, !ids.contains("") else { return nil }
         return URL(string: "t3code://threads/" + ids.joined(separator: "/"))
     }
-    var expired: Bool { expiresAt <= Date().timeIntervalSince1970 * 1000 }
 }
