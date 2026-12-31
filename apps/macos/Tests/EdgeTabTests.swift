@@ -19,7 +19,10 @@ import SwiftUI
         speech.hold = true
         let listener = Listener(output: speech, receiptDirectory: directory, defaults: defaults,
                                 isMicrophoneInUse: { false })
-        let tab = EdgeTab(window: window, listener: listener, defaults: defaults)
+        var threadURL: URL?
+        var opened = [URL]()
+        let tab = EdgeTab(window: window, listener: listener, defaults: defaults,
+                          playingThread: { threadURL }, openURL: { opened.append($0) })
         func find(_ label: String, in view: NSView) -> NSButton? {
             if let button = view as? NSButton, button.toolTip == label { return button }
             return view.subviews.lazy.compactMap { find(label, in: $0) }.first
@@ -245,6 +248,52 @@ import SwiftUI
         wait(0.25)
         precondition(tab.frame == collapsed)
         print("PASS: playback-only skip button, upward expansion, pause, restore, completion and skip without focus")
+
+        // A message from a T3 thread widens the playback cell to the left, never the row below it.
+        let thread = find("Open thread in T3 Code", in: tab.contentView!)!
+        precondition(thread.isHiddenOrHasHiddenAncestor)
+        threadURL = URL(string: "t3code://threads/mac/one")
+        listener.replay(record)
+        wait(0.3)
+        let linked = tab.frame
+        precondition(linked == NSRect(x: collapsed.maxX - 66, y: collapsed.minY, width: 66, height: 66))
+        precondition(drawnWidth(fromTop: 15) > 62 && (24...30).contains(drawnWidth(fromTop: 48)))
+        precondition(clip.hitTest(NSPoint(x: 20, y: 51)) === thread && thread.acceptsFirstMouse(for: nil))
+        precondition(clip.hitTest(column(51)) === skip && clip.hitTest(column(18)) === button && offset == 38)
+        if let path = ProcessInfo.processInfo.environment["EDGE_TAB_SHOT"] {
+            let view = tab.contentView!
+            let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+        }
+        move(to: NSPoint(x: 20, y: 18))
+        wait(0.2)
+        precondition(tab.frame == linked, "The empty corner under the T3 key must not open the drawer")
+        tab.mouseEntered(with: crossing(.mouseEntered, at: NSPoint(x: 20, y: 51)))
+        wait(0.2)
+        precondition(tab.frame.size == NSSize(width: 66, height: 126) && tab.frame.maxX == linked.maxX)
+        precondition(clip.hitTest(NSPoint(x: 27, y: 78)) === minimizer && clip.hitTest(column(45)) === speaker)
+        precondition(clip.hitTest(NSPoint(x: 20, y: 111)) === thread && clip.hitTest(column(111)) === skip)
+        thread.performClick(nil)
+        precondition(opened == [threadURL!] && listener.replayID != nil && !app.isActive && !tab.isKeyWindow)
+        tab.setMinimized(true)
+        precondition(tab.frame.size == NSSize(width: 4, height: 36) && tab.frame.maxX == linked.maxX)
+        strip.performClick(nil)
+        wait(0.35)
+        precondition(tab.frame == linked && !tab.minimized)
+        speech.release()
+        wait(0.25)
+        precondition(tab.frame == collapsed && offset == 0 && thread.isHiddenOrHasHiddenAncestor)
+        thread.performClick(nil)
+        precondition(opened.count == 1, "The key must not respond after playback")
+        threadURL = nil
+        listener.replay(record)
+        wait(0.3)
+        precondition(tab.frame == playing && thread.isHidden, "A message without a thread keeps the plain stop button")
+        speech.release()
+        wait(0.25)
+        precondition(tab.frame == collapsed)
+        print("PASS: T3 key geometry, hover, thread link, minimize while playing and plain fallback")
 
         // Minimize to a strip that takes only its own four points from the app below.
         minimizer.performClick(nil)

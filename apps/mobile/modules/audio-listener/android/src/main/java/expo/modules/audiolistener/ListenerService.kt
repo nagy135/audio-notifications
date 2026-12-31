@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.*
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -360,9 +361,24 @@ class ListenerService : Service() {
   }
 
   private fun showWaveFin(message: JSONObject) {
-    waveFin.show {
+    waveFin.show(threadLink(message)?.let { link -> { openThread(link) } }) {
       if (active === message && speaking) finish("skipped")
     }
+  }
+
+  private fun threadLink(message: JSONObject): Uri? {
+    val environment = message.optString("environmentId")
+    val thread = message.optString("threadId")
+    if (environment.isEmpty() || thread.isEmpty()) return null
+    // A verified link: opens T3 Code, or its web app if it isn't installed.
+    return Uri.Builder().scheme("https").authority("app.t3.codes")
+      .appendPath("threads").appendPath(environment).appendPath(thread).build()
+  }
+
+  private fun openThread(link: Uri) {
+    // The visible overlay lets this background service start an activity.
+    try { startActivity(Intent(Intent.ACTION_VIEW, link).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    catch (error: RuntimeException) { Log.w(TAG, "Could not open the thread", error) }
   }
 
   private fun stopPlayback() {

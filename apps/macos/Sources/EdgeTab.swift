@@ -6,6 +6,10 @@ import QuartzCore
 @MainActor final class EdgeTab: NSPanel {
     private let button: WaveformButton
     private let skip: TabButton
+    private let thread: ThreadButton
+    private var threadURL: URL?
+    private let playingThread: () -> URL?
+    private let openURL: (URL) -> Void
     private let topDrawer: NSView
     private let lowerTab: NSView
     private let speaker: TabButton
@@ -32,8 +36,11 @@ import QuartzCore
     private static let minimizerReach: CGFloat = 22
     private static let minimizerOverlap: CGFloat = 10
 
-    init(window: NSWindow, listener: Listener, defaults: UserDefaults = .standard) {
+    init(window: NSWindow, listener: Listener, defaults: UserDefaults = .standard,
+         playingThread: (() -> URL?)? = nil, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
         self.listener = listener
+        self.playingThread = playingThread ?? { listener.active?.threadURL }
+        self.openURL = openURL
         self.defaults = defaults
         minimized = defaults.bool(forKey: Self.minimizedKey)
         let frame = NSRect(x: 0, y: 0, width: 28, height: 36)
@@ -48,6 +55,7 @@ import QuartzCore
         minimizer = MinimizeButton(frame: NSRect(origin: NSPoint(x: minimizerFrame.width, y: 0), size: minimizerFrame.size))
         let speakerFrame = NSRect(x: 0, y: 0, width: frame.width, height: 30)
         skip = TabButton(frame: speakerFrame)
+        thread = ThreadButton(frame: NSRect(x: 0, y: 0, width: ThreadButton.reach + frame.width, height: speakerFrame.height))
         topDrawer = NSView(frame: speakerFrame.offsetBy(dx: 0, dy: frame.height))
         speaker = TabButton(frame: speakerFrame.offsetBy(dx: 0, dy: speakerFrame.height))
         laptop = TabButton(frame: speakerFrame)
@@ -80,7 +88,16 @@ import QuartzCore
         topDrawer.layer?.masksToBounds = true
         topDrawer.isHidden = true
         body.addSubview(topDrawer)
+        // The stop button sits on the right end of the thread button's cell.
+        topDrawer.addSubview(thread)
         topDrawer.addSubview(skip)
+        thread.isHidden = true
+        thread.isBordered = false
+        thread.title = ""
+        thread.target = self
+        thread.action = #selector(openThread)
+        thread.toolTip = "Open thread in T3 Code"
+        thread.setAccessibilityLabel("Open thread in T3 Code")
         strip.isHidden = true
         // Animations start from the last value on screen, so keep the hidden strip clear.
         strip.alphaValue = 0
@@ -164,15 +181,32 @@ import QuartzCore
         playbackObservation = listener.playback.sink { [weak self] playing in
             guard let self else { return }
             self.playing = playing
+            // Keep the link of the last message while its cell is hidden.
+            if playing { self.setThread(self.playingThread()) }
             guard self.showing, !self.minimized else { return }
             // Preserve the lower drawer even if it's halfway through closing.
             self.resize(to: self.lowerTab.frame.size, showSkip: playing)
             self.invalidateShadow()
             if playing {
-                self.slide(self.skip, "y", from: -self.skip.frame.height, to: 0, duration: 0.15, timing: .easeOut)
+                for control in [self.thread, self.skip] {
+                    self.slide(control, "y", from: -control.frame.height, to: 0, duration: 0.15, timing: .easeOut)
+                }
             }
         }
         showStripIfMinimized()
+    }
+
+    private func setThread(_ url: URL?) {
+        threadURL = url
+        thread.isHidden = url == nil
+        skip.embedded = url != nil
+        topDrawer.setFrameSize(url == nil ? skip.frame.size : thread.frame.size)
+        skip.setFrameOrigin(NSPoint(x: topDrawer.frame.width - skip.frame.width, y: 0))
+    }
+
+    @objc private func openThread() {
+        guard showing, !minimized, playing, let threadURL else { return }
+        openURL(threadURL)
     }
 
     @objc private func skipQueue() {
@@ -240,8 +274,9 @@ import QuartzCore
         guard minimized, showing, body.isHidden else { return }
         clearHover()
         minimized = false
-        let start = button.frame.width - frame.width
+        let stripWidth = frame.width
         resizeDrawer(false)
+        let start = frame.width - stripWidth
         body.isHidden = false
         // The waveform comes back out from behind the edge while the strip fades.
         slideBody(from: start, to: 0, duration: 0.28, timing: .easeOut) { [weak self] in self?.finishShowing() }
@@ -317,14 +352,16 @@ import QuartzCore
 
     /// Keep the waveform fixed while the playback control grows up and hover controls grow down.
     private func resize(to size: NSSize, showSkip: Bool = false) {
-        guard lowerTab.frame.size != size || topDrawer.isHidden == showSkip else { return }
+        // The thread button can make the playback row wider than the row below it.
+        let width = showSkip ? max(size.width, topDrawer.frame.width) : size.width
+        guard lowerTab.frame.size != size || topDrawer.isHidden == showSkip || frame.width != width else { return }
         let anchor = frame.minY + lowerTab.frame.height
-        lowerTab.setFrameSize(size)
+        lowerTab.frame = NSRect(origin: NSPoint(x: width - size.width, y: 0), size: size)
         topDrawer.isHidden = !showSkip
-        topDrawer.setFrameOrigin(NSPoint(x: size.width - skip.frame.width, y: size.height))
-        strip.setFrameOrigin(NSPoint(x: size.width - strip.frame.width, y: size.height - strip.frame.height))
-        setFrame(NSRect(x: frame.maxX - size.width, y: anchor - size.height,
-                        width: size.width, height: size.height + (showSkip ? skip.frame.height : 0)), display: true)
+        topDrawer.setFrameOrigin(NSPoint(x: width - topDrawer.frame.width, y: size.height))
+        strip.setFrameOrigin(NSPoint(x: width - strip.frame.width, y: size.height - strip.frame.height))
+        setFrame(NSRect(x: frame.maxX - width, y: anchor - size.height,
+                        width: width, height: size.height + (showSkip ? skip.frame.height : 0)), display: true)
     }
 
     private func resizeStrip(hovered: Bool) {
@@ -410,11 +447,12 @@ import QuartzCore
         // The empty corners above and below the minimizer aren't buttons.
         let size = button.frame.size
         let left = frame.width - size.width
-        let row = NSRect(x: hovered ? 0 : left, y: lowerTab.frame.height - size.height,
-                         width: hovered ? frame.width : size.width, height: size.height)
+        let row = NSRect(x: hovered ? lowerTab.frame.minX : left, y: lowerTab.frame.height - size.height,
+                         width: hovered ? lowerTab.frame.width : size.width, height: size.height)
         let bottom = hovered ? 0 : row.minY
         let column = NSRect(x: left, y: bottom, width: size.width, height: frame.height - bottom)
-        setHovered(NSMouseInRect(point, row, false) || NSMouseInRect(point, column, false))
+        let overPlayback = !topDrawer.isHidden && NSMouseInRect(point, topDrawer.frame, false)
+        setHovered(overPlayback || NSMouseInRect(point, row, false) || NSMouseInRect(point, column, false))
     }
 
     override func mouseEntered(with event: NSEvent) { updateHover(with: event) }
@@ -500,6 +538,10 @@ private class TabButton: NSButton {
     var selected = false {
         didSet { needsDisplay = true }
     }
+    /// Part of a wider cell that draws the background.
+    var embedded = false {
+        didSet { needsDisplay = true }
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func resetCursorRects() {
@@ -519,8 +561,34 @@ private class TabButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        drawTab(hoverAmount: isHighlighted ? 1 : 0)
+        if !embedded {
+            drawTab(hoverAmount: isHighlighted ? 1 : 0)
+        } else if isHighlighted {
+            drawKey(in: bounds.insetBy(dx: 3, dy: 3), color: Self.teal)
+        }
         super.draw(dirtyRect)
+    }
+}
+
+private func drawKey(in rect: NSRect, color: NSColor) {
+    color.setFill()
+    NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
+}
+
+/// A wider playback cell with a T3 key on the left. The stop button covers its right end.
+private final class ThreadButton: TabButton {
+    static let reach: CGFloat = 38
+    private static let label = NSAttributedString(string: "T3", attributes: [
+        .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+        .foregroundColor: NSColor(srgbRed: 0.95, green: 0.96, blue: 0.97, alpha: 1)
+    ])
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawTab(hoverAmount: 0)
+        let key = NSRect(x: 3, y: 3, width: Self.reach - 4, height: bounds.height - 6)
+        drawKey(in: key, color: isHighlighted ? Self.teal.blended(withFraction: 0.25, of: .white) ?? Self.teal : Self.teal)
+        let size = Self.label.size()
+        Self.label.draw(at: NSPoint(x: key.midX - size.width / 2, y: key.midY - size.height / 2))
     }
 }
 

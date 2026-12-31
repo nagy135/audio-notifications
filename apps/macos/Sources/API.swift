@@ -76,8 +76,18 @@ struct IncomingMessage: Decodable {
     var createdAt: Double? = nil
     let threadId: String?
     let threadTitle: String?
+    var environmentId: String? = nil
     var projectId: String? = nil
     var projectName: String? = nil
     var silent: Bool? = nil
+    /// Opens the conversation in T3 Code. Nil for threads from elsewhere.
+    var threadURL: URL? {
+        // Escape separators so an ID always stays one path segment.
+        let ids = [environmentId, threadId].compactMap {
+            $0?.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_")))
+        }
+        guard ids.count == 2, !ids.contains("") else { return nil }
+        return URL(string: "t3code://threads/" + ids.joined(separator: "/"))
+    }
     var expired: Bool { expiresAt <= Date().timeIntervalSince1970 * 1000 }
 }

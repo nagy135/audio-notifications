@@ -160,6 +160,10 @@ up above the waveform automatically. Click it to stop playback and skip queued
 notifications, just like **Command-Option-Shift-M**. The button disappears when
 playback pauses or ends. It stays hidden while the tab is minimized.
 
+When the playing notification came from a T3 Code thread, a **T3** key appears to
+the left of the stop button. Click it to open that thread in T3 Code. Speech
+keeps playing.
+
 Hovering also slides out a chevron on the left of the waveform. Click it to minimize
 the tab to a translucent 4 × 36 point strip, for example while watching a video. The
 strip is mint while listening, blue when **Mac only** is on and orange when paused.

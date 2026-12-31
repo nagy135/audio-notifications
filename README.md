@@ -30,6 +30,21 @@ history, and the next notification can play. Android can hide the overlay
 on protected screens. To turn it off, open **Manage display over other apps**
 and revoke the permission.
 
+### Open the thread behind a notification
+
+While a notification from a T3 Code thread plays, the widget gains a **T3** key
+beside Stop on the Mac and beside the waveform on Android. It opens that thread
+and leaves the speech running. Requires macOS 1.5.0 or Android 1.7.0 and a
+server and helper that send `environmentId`.
+
+| Platform | Link |
+|---|---|
+| Mac | `t3code://threads/<environmentId>/<threadId>` |
+| Android | `https://app.t3.codes/threads/<environmentId>/<threadId>` |
+
+Messages without an `environmentId` keep the plain widget. This includes older
+messages, replays, voice tests and threads from outside T3 Code.
+
 The server accepts history-only acknowledgements for audible deliveries
 from Macs only. On Android a manual skip sends a terminal `failed` receipt
 with the reason `Skipped by user`, so the sender can distinguish it from
@@ -221,7 +236,7 @@ Producer/admin routes require the producer bearer token. `/v1/pair` is unauthent
 | POST | `/v1/pair` | `{code,name}` → deviceId + device token |
 | GET | `/v1/devices` | Paired devices and active connection flags |
 | DELETE | `/v1/devices/:id` | Revoke device and disconnect it |
-| POST | `/v1/messages` | `{text,ttlSeconds?,deviceId?,threadId?,threadTitle?,projectId?,projectName?}` → 202 + id and per-device receipts |
+| POST | `/v1/messages` | `{text,ttlSeconds?,deviceId?,threadId?,threadTitle?,environmentId?,projectId?,projectName?}` → 202 + id and per-device receipts |
 | GET | `/v1/messages/:id` | Message and per-device delivery statuses |
 | WS | `/v1/listen` | One queued message at a time; phone acknowledges TTS completion |
 | GET | `/v1/voices` | Kokoro availability and voice choices (device credential) |
@@ -229,7 +244,7 @@ Producer/admin routes require the producer bearer token. `/v1/pair` is unauthent
 
 Send `projectName` (1–160 characters, single line) to group by project. Include a stable `projectId` (same format as thread IDs) when available to distinguish projects with the same name. The server delivers these as metadata only. The command-line helper accepts `--project-name` and `--project-id`.
 
-Send `threadId` and `threadTitle` together or omit both. Reuse a stable conversation ID (1–128 ASCII letters, digits, dots, underscores, colons or hyphens) and a single-line title (1–80 characters). The server includes both fields in message status and WebSocket deliveries. Only `text` is spoken. The helper uses `T3CODE_THREAD_ID` or `CODEX_THREAD_ID` when given a title without an explicit ID.
+Send `threadId` and `threadTitle` together or omit both. Reuse a stable conversation ID (1–128 ASCII letters, digits, dots, underscores, colons or hyphens) and a single-line title (1–80 characters). The server includes both fields in message status and WebSocket deliveries. Only `text` is spoken. An optional `environmentId` (same format, requires `threadId`) names the T3 Code environment and enables the T3 key. The helper accepts `--environment-id` and uses `T3CODE_THREAD_ID` or `CODEX_THREAD_ID` when given a title without an explicit ID.
 
 ```sh
 python3 skills/audio-notify/scripts/notify.py send 'Tests passed.' --thread-id build-42 --thread-title 'Android build'

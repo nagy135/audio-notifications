@@ -86,7 +86,7 @@ export default function App() {
             </View>
             <View style={s.section}>
               <Text style={s.noticeTitle}>Wave fin · {status.waveFinEnabled ? 'On' : 'Off'}</Text>
-              <Text style={s.hint}>Tap the orange wave on the right edge to skip just the current voice notification. {status.waveFinEnabled ? 'Try it with Test voice.' : 'Select Audio Notifications and allow display over other apps.'}</Text>
+              <Text style={s.hint}>Tap the orange wave on the right edge to skip just the current voice notification, or T3 to open its thread. {status.waveFinEnabled ? 'Try it with Test voice.' : 'Select Audio Notifications and allow display over other apps.'}</Text>
               <Pressable accessibilityRole="button" onPress={() => run(() => Listener.waveFinSettings())} style={s.secondary}>
                 <Text style={s.link}>{status.waveFinEnabled ? 'Manage display over other apps' : 'Enable Wave fin'} →</Text>
               </Pressable>

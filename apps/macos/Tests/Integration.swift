@@ -174,10 +174,14 @@ import SQLite3
         print("PASS: pairing, authenticated WebSocket, Kokoro failure → macOS completion receipt")
 
         _ = try await post("/test/mode", ["mode": "valid"])
+        var links = [URL]()
+        let linkObserver = listener.$active.sink { if let url = $0?.threadURL { links.append(url) } }
         let kokoro = try await post("/v1/messages", ["text": "Kokoro speech", "deviceId": credentials.deviceId,
-                                                    "threadId": "thread-1", "threadTitle": "Mac build",
+                                                    "threadId": "thread-1", "threadTitle": "Mac build", "environmentId": "mac:1",
                                                     "projectId": "p1", "projectName": "Audio"])["id"] as! String
         try await wait("Kokoro receipt") { try await status(kokoro) == "spoken" }
+        linkObserver.cancel()
+        assert(links.map(\.absoluteString) == ["t3code://threads/mac%3A1/thread-1"])
         assert(speech.audioCount == 1 && speech.spoken.count == 1)
         speech.failAudio = true
         let decodeFailure = try await send("Playback fallback")
