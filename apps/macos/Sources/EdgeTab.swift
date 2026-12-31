@@ -256,6 +256,19 @@ import QuartzCore
         if !hovered { resizeDrawer(false) }
     }
 
+    /// From the keyboard, so it needs no hover. Also works from the strip and over the main window.
+    func toggleRecentPlayouts() {
+        if !showing {
+            NSApp.hide(nil)
+            setShown(true)
+        }
+        let appearing = historyCell.isHidden
+        setHistoryOpen(!historyOpen)
+        guard !minimized, !hovered else { return }
+        resizeDrawer(false)
+        if appearing { slide(history, "y", from: -history.frame.height, to: 0, duration: 0.15, timing: .easeOut) }
+    }
+
     private func setHistoryOpen(_ open: Bool, animated: Bool = true) {
         guard historyOpen != open else {
             if !animated, historyTimer != nil { slideHistory(animated: false) }

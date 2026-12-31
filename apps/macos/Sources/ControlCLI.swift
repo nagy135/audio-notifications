@@ -21,13 +21,14 @@ import AppKit
       kokoro on|off           Use Kokoro or the built-in voice
       mute-others on|off      Silence other apps during speech
       edge-tab minimize|restore
+      edge-tab history        Open or close the recent playouts
       show | hide             Show or hide the main window
       history [1-100]         Return recent messages, newest first (default 10)
       replay latest|ID        Play a saved message
       stop-replay             Stop a replay without interrupting live speech
 
     Prints JSON. Only start launches the app. The three switches and edge-tab
-    can also be set while stopped. Pause lasts until resume or the next launch.
+    minimize|restore can also be set while stopped. Pause lasts until resume or the next launch.
     """
 
     static func run(_ args: [String], directory: URL = ControlSocket.directory) -> Never {

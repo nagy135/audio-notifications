@@ -274,11 +274,13 @@ private struct PairingView: View {
         case ["hide"]: NSApp.hide(nil)
         case ["edge-tab", "minimize"], ["edge-tab", "restore"]:
             edgeTab?.setMinimized(args[1] == "minimize")
+        case ["edge-tab", "history"]: edgeTab?.toggleRecentPlayouts()
         default: command = args
         }
         var result = try listener.control(command)
         if command.first != "history" {
             result["edgeTabMinimized"] = edgeTab?.minimized
+            result["edgeTabHistoryOpen"] = edgeTab?.historyOpen
             result["windowVisible"] = window.isVisible && !window.isMiniaturized && !NSApp.isHidden
         }
         return result

@@ -95,13 +95,14 @@ audio-notifications --help
 | `kokoro on` / `kokoro off` | Choose the voice for subsequent playback |
 | `mute-others on` / `mute-others off` | Control other apps' audio during speech |
 | `edge-tab minimize` / `edge-tab restore` | Switch between the strip and the waveform |
+| `edge-tab history` | Open or close the recent playouts beside the tab |
 | `show` / `hide` | Show or hide the main window |
 | `history 5` | Read the five newest messages. Default 10, maximum 100 |
 | `replay latest` / `replay ID` / `stop-replay` | Play or stop a saved message |
 
 Commands print JSON on success. Errors go to stderr with a nonzero exit code.
-Only `start` opens a closed app. Routing, voice, muting and the edge tab can also
-be set while closed. Pause ends on the next launch. `listening` means the
+Only `start` opens a closed app. Routing, voice, muting and minimizing the edge tab
+can also be set while closed. Pause ends on the next launch. `listening` means the
 listener is enabled, while `connected` means the server has confirmed the
 connection. `mode` reports the local routing choice when connected.
 `muteOthers` is the preference and `mutingOthers` is the active audio tap.
@@ -171,6 +172,10 @@ the full history. Click the play button beside a message to replay it, or rest t
 pointer on its text to read all of it. The **T3** key opens the message's thread in
 T3 Code. The history button becomes an X that stays
 visible and closes the drawer. Opening the app or minimizing the tab also closes it.
+
+`audio-notifications edge-tab history` opens and closes the same drawer without the
+pointer. It works from the minimized strip, and hides the main window if that is in
+front. On `sensory`, Keybind Launcher runs it on **Control-Option-Command-A**.
 
 Hovering also slides out a chevron on the left of the waveform. Click it to minimize
 the tab to a translucent 4 × 36 point strip, for example while watching a video. The
