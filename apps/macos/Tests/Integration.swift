@@ -281,6 +281,8 @@ import SQLite3
         let priority = try await send("Incoming takes priority")
         try await wait("live preemption") { speechAfterRelaunch.spoken.last == "Incoming takes priority" }
         assert(listener.replayID == nil && listener.active?.id == priority)
+        assert(listener.playouts.map(\.id) == [priority, paused, interrupted, invalid, decodeFailure],
+               "Playouts must hold the live message and leave out failed and expired ones")
         listener.replay(recorded)
         listener.stopReplay()
         assert(listener.replayID == nil && speechAfterRelaunch.pending != nil)
@@ -392,6 +394,8 @@ import SQLite3
         }
         assert(listener.messages.prefix(4).map(\.id) == [fresh, last, next, current])
         assert(speechAfterRelaunch.audioCount == started + 1 && speechAfterRelaunch.spoken == spoken)
+        let playouts = listener.playouts.map(\.id)
+        assert(playouts == [fresh, duringAudio, waiting, back, priority], "Playouts must leave out skipped and silent messages")
         print("PASS: skip stops Kokoro, drains mixed TTLs to history, and leaves new speech enabled")
 
         recording.insert(20)

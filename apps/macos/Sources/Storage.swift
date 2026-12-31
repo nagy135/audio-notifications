@@ -88,6 +88,7 @@ final class ReceiptStore {
     }
 
     func get(_ id: String) -> Receipt? { receipts.first { $0.id == id } }
+    var spokenIDs: Set<String> { Set(receipts.lazy.filter { $0.status == "spoken" }.map(\.id)) }
 
     func save(_ receipt: Receipt) throws {
         var next = receipts.filter { $0.id != receipt.id }

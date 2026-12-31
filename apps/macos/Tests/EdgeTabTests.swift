@@ -3,6 +3,25 @@ import SwiftUI
 
 // Run in a Mac login session. This uses a test window and no real pairing.
 @main struct EdgeTabTests {
+    /// Save six spoken messages and a silent copy. Returns the IDs the drawer should list.
+    @MainActor static func seedPlayouts(device: String, directory: URL) -> [String] {
+        let history = try! HistoryStore(directory: directory.appendingPathComponent("History-\(device)"))
+        let receipts = try! ReceiptStore(deviceId: device, directory: directory)
+        let rows = [("old", "Search index", "The oldest message."),
+                    ("a", "Search index", "The rebuild finished in four minutes and search returns the new articles."),
+                    ("b", "Release notes", "The draft is ready. Two entries need your decision before I can publish it."),
+                    ("c", "Checkout tests", "I found the failing test and I'm checking whether the banner was removed on purpose."),
+                    ("silent", "Other", "Played on the phone."),
+                    ("d", "Image upload", "Uploads over ten megabytes work again."),
+                    ("e", "Checkout tests", "All 48 tests pass now. The flaky one was waiting for a banner that no longer exists, so I removed that step.")]
+        for (index, (id, thread, text)) in rows.enumerated() {
+            let message = IncomingMessage(type: "message", id: id, text: text, expiresAt: 0, threadId: thread, threadTitle: thread)
+            _ = try! history.insert(HistoryMessage(message, at: Date().addingTimeInterval(Double(index - 7) * 900)))
+            if id != "silent" { try! receipts.save(Receipt(id: id, status: "spoken", error: nil)) }
+        }
+        return ["e", "d", "c", "b", "a"]
+    }
+
     @MainActor static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -80,7 +99,10 @@ import SwiftUI
         wait(0.2)
         precondition(tab.frame == collapsed, "Unpaired tab should only open the app")
         tab.mouseExited(with: exit)
-        try! listener.configure(Credentials(url: "http://127.0.0.1:1", deviceId: UUID().uuidString, token: "test"))
+        let device = UUID().uuidString
+        let spoken = seedPlayouts(device: device, directory: directory)
+        try! listener.configure(Credentials(url: "http://127.0.0.1:1", deviceId: device, token: "test"))
+        precondition(listener.playouts.map(\.id) == spoken)
         listener.start()
         wait(0.2)
         // Read what WindowServer shows. View geometry and layers can claim that a button is
@@ -114,11 +136,11 @@ import SwiftUI
         precondition(systemShowsHand(), "The inactive app did not change the visible cursor")
         wait(0.2)
         precondition(image() != idle && !tab.isKeyWindow)
-        precondition(tab.frame.maxY == collapsed.maxY && tab.frame.height > collapsed.height)
+        precondition(tab.frame.maxY == collapsed.maxY + 20 && tab.frame.height > collapsed.height)
         let clip = tab.contentView!
-        precondition(clip.hitTest(column(tab.frame.height - 18)) === button)
-        precondition(tab.frame.maxX == collapsed.maxX && tab.frame.size == NSSize(width: 50, height: 96))
-        precondition(clip.hitTest(NSPoint(x: 11, y: tab.frame.height - 18)) === minimizer && minimizer.acceptsFirstMouse(for: nil))
+        precondition(clip.hitTest(column(78)) === button)
+        precondition(tab.frame.maxX == collapsed.maxX && tab.frame.size == NSSize(width: 50, height: 116))
+        precondition(clip.hitTest(NSPoint(x: 11, y: 78)) === minimizer && minimizer.acceptsFirstMouse(for: nil))
         let speaker = clip.hitTest(column(45)) as! NSButton
         precondition(speaker !== button && speaker.acceptsFirstMouse(for: nil))
         let laptop = clip.hitTest(column(15)) as! NSButton
@@ -135,12 +157,12 @@ import SwiftUI
         listener.macOnly = true
         precondition(laptop.toolTip == "Turn off Mac only")
         let expanded = tab.frame
-        let outsideWaveform = NSPoint(x: -1, y: expanded.height - 18)
+        let outsideWaveform = NSPoint(x: -1, y: 78)
         tab.mouseExited(with: crossing(.mouseExited, at: outsideWaveform))
         move(to: outsideWaveform)
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             wait(0.03)
-            precondition(drawnWidth(fromTop: 45) > 20, "The buttons must slide back behind the waveform")
+            precondition(drawnWidth(fromTop: 65) > 20, "The buttons must slide back behind the waveform")
         }
         wait(0.25)
         precondition(tab.frame == collapsed, "Leaving the waveform must close the drawer")
@@ -149,7 +171,7 @@ import SwiftUI
         move(to: column(15))
         wait(0.2)
         precondition(tab.frame == expanded, "Moving down to the speaker must keep the drawer open")
-        move(to: NSPoint(x: 11, y: tab.frame.height - 18))
+        move(to: NSPoint(x: 11, y: 78))
         wait(0.2)
         precondition(tab.frame == expanded, "Moving left to the minimize button must keep the drawer open")
         move(to: NSPoint(x: 11, y: 30))
@@ -175,7 +197,9 @@ import SwiftUI
         precondition(speaker.toolTip == "Pause listening")
         tab.mouseExited(with: exit)
         wait(0.04)
-        tab.mouseEntered(with: enter)
+        tab.mouseEntered(with: crossing(.mouseEntered, at: column(106)))
+        precondition(NSCursor.current != .pointingHand, "The history button must not reopen the drawer while sliding away")
+        tab.mouseEntered(with: crossing(.mouseEntered, at: column(78)))
         wait(0.25)
         precondition(clip.hitTest(column(45)) === speaker)
         tab.mouseExited(with: exit)
@@ -206,7 +230,7 @@ import SwiftUI
         precondition(skip.image != nil && skip.acceptsFirstMouse(for: nil) && clip.hitTest(column(18)) === button)
         tab.mouseEntered(with: enter)
         wait(0.2)
-        precondition(tab.frame.height == 126 && tab.frame.minY == expanded.minY)
+        precondition(tab.frame.height == 146 && tab.frame.minY == expanded.minY)
         precondition(clip.hitTest(column(111)) === skip && clip.hitTest(column(78)) === button)
         precondition(clip.hitTest(column(45)) === speaker && clip.hitTest(column(15)) === laptop)
         move(to: NSPoint(x: 11, y: 111))
@@ -240,7 +264,7 @@ import SwiftUI
         wait(0.2)
         listener.replay(record)
         wait(0.25)
-        precondition(tab.frame.height == 126 && clip.hitTest(column(45)) === speaker)
+        precondition(tab.frame.height == 146 && clip.hitTest(column(45)) === speaker)
         speech.release()
         wait(0.2)
         precondition(tab.frame == expanded && listener.replayID == nil)
@@ -271,7 +295,7 @@ import SwiftUI
         precondition(tab.frame == linked, "The empty corner under the T3 key must not open the drawer")
         tab.mouseEntered(with: crossing(.mouseEntered, at: NSPoint(x: 20, y: 51)))
         wait(0.2)
-        precondition(tab.frame.size == NSSize(width: 66, height: 126) && tab.frame.maxX == linked.maxX)
+        precondition(tab.frame.size == NSSize(width: 66, height: 146) && tab.frame.maxX == linked.maxX)
         precondition(clip.hitTest(NSPoint(x: 27, y: 78)) === minimizer && clip.hitTest(column(45)) === speaker)
         precondition(clip.hitTest(NSPoint(x: 20, y: 111)) === thread && clip.hitTest(column(111)) === skip)
         thread.performClick(nil)
@@ -295,6 +319,101 @@ import SwiftUI
         precondition(tab.frame == collapsed)
         print("PASS: T3 key geometry, hover, thread link, minimize while playing and plain fallback")
 
+        // The history button opens a drawer that pushes the tab away from the screen edge.
+        let history = find("Recent playouts", in: tab.contentView!)!
+        let drawer = app.windows.first { $0 is PlayoutDrawer }!
+        let edge = collapsed.maxX
+        history.performClick(nil)
+        precondition(history.isHiddenOrHasHiddenAncestor && !tab.historyOpen, "A covered history button must not respond")
+        tab.mouseEntered(with: enter)
+        wait(0.2)
+        precondition(clip.hitTest(column(106)) === history && history.acceptsFirstMouse(for: nil))
+        precondition(drawnWidth(fromTop: 10) > 24)
+        move(to: column(106))
+        precondition(tab.frame == expanded, "Moving up to the history button must keep the drawer open")
+        let clock = image(of: history)
+        history.performClick(nil)
+        precondition(tab.historyOpen && history.toolTip == "Close recent playouts" && image(of: history) != clock)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            wait(0.08)
+            precondition(drawer.isVisible && (1..<300).contains(drawer.frame.width))
+            precondition(tab.frame.maxX == drawer.frame.minX && drawer.frame.maxX == edge, "The tab must stay attached to the drawer")
+        }
+        wait(0.4)
+        tab.mouseExited(with: exit)
+        wait(0.25)
+        precondition(drawer.frame.size == NSSize(width: 300, height: 330) && drawer.frame.maxX == edge)
+        precondition(tab.frame == NSRect(x: collapsed.minX - 300, y: collapsed.minY, width: 28, height: 56),
+                     "The close button must stay above the waveform without hover")
+        precondition(clip.hitTest(column(46)) === history && clip.hitTest(column(18)) === button)
+        precondition(drawnWidth(fromTop: 10) > 24 && !app.isActive && !tab.isKeyWindow && !drawer.isKeyWindow)
+        precondition(drawer.frame.maxY > tab.frame.maxY + 30 && drawer.frame.minY < tab.frame.minY - 60)
+        listener.replay(listener.playouts[0])
+        wait(0.3)
+        precondition(tab.frame.size == NSSize(width: 28, height: 86) && tab.frame.maxX == drawer.frame.minX)
+        precondition(clip.hitTest(column(76)) === history && clip.hitTest(column(51)) === skip)
+        if let path = ProcessInfo.processInfo.environment["HISTORY_SHOT"] {
+            for (panel, name) in [(tab as NSWindow, "tab"), (drawer, "drawer")] {
+                let shot = capture(.null, 8, UInt32(panel.windowNumber), 1)!.takeRetainedValue()
+                try! NSBitmapImageRep(cgImage: shot).representation(using: .png, properties: [:])!
+                    .write(to: URL(fileURLWithPath: path + "-" + name + ".png"))
+            }
+        }
+        speech.release()
+        wait(0.25)
+        precondition(tab.frame.height == 56 && listener.playouts.map(\.id) == spoken, "Replay must not change the list")
+        // The first click on a row's play button must work while another app is active.
+        func click(_ point: NSPoint) {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                drawer.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: drawer.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1)!)
+                wait(0.05)
+            }
+        }
+        let target = drawer.contentView!.hitTest(NSPoint(x: 277, y: 231))!
+        precondition(target.acceptsFirstMouse(for: nil))
+        click(NSPoint(x: 277, y: 231))
+        wait(0.2)
+        precondition(listener.replayID == "d" && !app.isActive && !drawer.isKeyWindow)
+        click(NSPoint(x: 277, y: 231))
+        wait(0.2)
+        precondition(listener.replayID == nil)
+        history.performClick(nil)
+        wait(0.4)
+        precondition(!drawer.isVisible && tab.frame == collapsed && history.toolTip == "Recent playouts" && image(of: history) == clock)
+        func openHistory() {
+            tab.mouseEntered(with: enter)
+            wait(0.2)
+            history.performClick(nil)
+            wait(0.4)
+            precondition(drawer.isVisible && tab.historyOpen)
+        }
+        openHistory()
+        tab.setShown(false)
+        wait(0.4)
+        precondition(!drawer.isVisible && !tab.isVisible && !tab.historyOpen)
+        tab.setShown(true)
+        wait(0.35)
+        precondition(tab.frame == collapsed)
+        openHistory()
+        tab.setMinimized(true)
+        precondition(!drawer.isVisible && tab.frame.size == NSSize(width: 4, height: 36) && tab.frame.maxX == edge)
+        tab.setMinimized(false)
+        precondition(tab.frame == collapsed)
+        openHistory()
+        tab.mouseExited(with: exit)
+        wait(0.2)
+        tab.mouseEntered(with: crossing(.mouseEntered, at: column(18)))
+        wait(0.2)
+        minimizer.performClick(nil)
+        wait(0.8)
+        precondition(!drawer.isVisible && tab.frame.size == NSSize(width: 4, height: 36) && tab.frame.maxX == edge)
+        strip.performClick(nil)
+        wait(0.35)
+        precondition(tab.frame == collapsed && !tab.historyOpen)
+        print("PASS: playout drawer slide, close button, replay without focus, app switch and minimize")
+
         // Minimize to a strip that takes only its own four points from the app below.
         minimizer.performClick(nil)
         precondition(strip.isHidden, "A covered minimize button must not respond")
@@ -306,7 +425,7 @@ import SwiftUI
         if animated {
             wait(0.12)
             precondition(tab.frame == expanded && !button.isHiddenOrHasHiddenAncestor)
-            precondition(drawnWidth(fromTop: 18) > 26 && drawnWidth(fromTop: 81) > 10,
+            precondition(drawnWidth(fromTop: 38) > 26 && drawnWidth(fromTop: 101) > 10,
                          "The whole tab, not just its corner, must slide away")
         }
         wait(0.6)

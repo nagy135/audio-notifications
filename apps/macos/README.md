@@ -164,6 +164,13 @@ When the playing notification came from a T3 Code thread, a **T3** key appears t
 the left of the stop button. Click it to open that thread in T3 Code. Speech
 keeps playing.
 
+Hovering also reveals a small history button above the waveform, or above the stop
+button during playback. Click it to push the tab left and slide out a drawer with the
+last five messages spoken on this Mac. Skipped messages and silent copies are only in
+the full history. Click the play button beside a message to replay it, or rest the
+pointer on its text to read all of it. The history button becomes an X that stays
+visible and closes the drawer. Opening the app or minimizing the tab also closes it.
+
 Hovering also slides out a chevron on the left of the waveform. Click it to minimize
 the tab to a translucent 4 × 36 point strip, for example while watching a video. The
 strip is mint while listening, blue when **Mac only** is on and orange when paused.

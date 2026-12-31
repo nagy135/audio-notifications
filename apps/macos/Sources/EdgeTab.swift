@@ -11,6 +11,14 @@ import QuartzCore
     private let playingThread: () -> URL?
     private let openURL: (URL) -> Void
     private let topDrawer: NSView
+    // Sits on top of whatever is above the waveform. Stays while the playout drawer is open.
+    private let historyCell: NSView
+    private let history: TabButton
+    private let historyDrawer: PlayoutDrawer
+    private(set) var historyOpen = false
+    // How far the playout drawer currently pushes the tab away from the screen edge.
+    private var historyReach: CGFloat = 0
+    private var historyTimer: Timer?
     private let lowerTab: NSView
     private let speaker: TabButton
     private let laptop: TabButton
@@ -35,6 +43,9 @@ import QuartzCore
     // How far the minimize button reaches out from the waveform, and under it.
     private static let minimizerReach: CGFloat = 22
     private static let minimizerOverlap: CGFloat = 10
+    // The waveform's distance from the top of the screen, and the playout drawer's.
+    private static let topMargin: CGFloat = 96
+    private static let historyTopMargin: CGFloat = 36
 
     init(window: NSWindow, listener: Listener, defaults: UserDefaults = .standard,
          playingThread: (() -> URL?)? = nil, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
@@ -57,6 +68,10 @@ import QuartzCore
         skip = TabButton(frame: speakerFrame)
         thread = ThreadButton(frame: NSRect(x: 0, y: 0, width: ThreadButton.reach + frame.width, height: speakerFrame.height))
         topDrawer = NSView(frame: speakerFrame.offsetBy(dx: 0, dy: frame.height))
+        let historyFrame = NSRect(x: 0, y: 0, width: frame.width, height: 20)
+        history = TabButton(frame: historyFrame)
+        historyCell = NSView(frame: historyFrame.offsetBy(dx: 0, dy: frame.height))
+        historyDrawer = PlayoutDrawer(listener: listener)
         speaker = TabButton(frame: speakerFrame.offsetBy(dx: 0, dy: speakerFrame.height))
         laptop = TabButton(frame: speakerFrame)
         let height = 2 * speakerFrame.height
@@ -80,7 +95,7 @@ import QuartzCore
         clip.layer?.masksToBounds = true
         contentView = clip
         body.autoresizingMask = [.width, .height]
-        for view in [body, controls, minimizer] { view.wantsLayer = true }
+        for view in [body, controls, minimizer, history] { view.wantsLayer = true }
         body.isHidden = true
         clip.addSubview(body)
         body.addSubview(lowerTab)
@@ -88,6 +103,11 @@ import QuartzCore
         topDrawer.layer?.masksToBounds = true
         topDrawer.isHidden = true
         body.addSubview(topDrawer)
+        historyCell.wantsLayer = true
+        historyCell.layer?.masksToBounds = true
+        historyCell.isHidden = true
+        historyCell.addSubview(history)
+        body.addSubview(historyCell)
         // The stop button sits on the right end of the thread button's cell.
         topDrawer.addSubview(thread)
         topDrawer.addSubview(skip)
@@ -137,7 +157,7 @@ import QuartzCore
         drawer.addSubview(controls)
         controls.addSubview(speaker)
         controls.addSubview(laptop)
-        for control in [skip, speaker, laptop] {
+        for control in [skip, history, speaker, laptop] {
             control.contentTintColor = .white
             control.title = ""
             control.isBordered = false
@@ -151,6 +171,8 @@ import QuartzCore
         let skipLabel = "Skip current and queued notifications"
         skip.toolTip = skipLabel + " (⌥⇧⌘M)"
         skip.setAccessibilityLabel(skipLabel)
+        history.action = #selector(toggleHistory)
+        updateHistoryButton()
         speaker.action = #selector(toggleListening)
         speaker.image = NSImage(systemSymbolName: "speaker.slash.fill", accessibilityDescription: "Mute")
         laptop.action = #selector(toggleMacOnly)
@@ -185,7 +207,7 @@ import QuartzCore
             if playing { self.setThread(self.playingThread()) }
             guard self.showing, !self.minimized else { return }
             // Preserve the lower drawer even if it's halfway through closing.
-            self.resize(to: self.lowerTab.frame.size, showSkip: playing)
+            self.resize(to: self.lowerTab.frame.size, showSkip: playing, showHistory: !self.historyCell.isHidden)
             self.invalidateShadow()
             if playing {
                 for control in [self.thread, self.skip] {
@@ -214,6 +236,79 @@ import QuartzCore
         Task { await listener.skipQueue() }
     }
 
+    @objc private func toggleHistory() {
+        guard showing, !minimized, hovered || historyOpen else { return }
+        setHistoryOpen(!historyOpen)
+        if !hovered { resizeDrawer(false) }
+    }
+
+    private func setHistoryOpen(_ open: Bool, animated: Bool = true) {
+        guard historyOpen != open else {
+            if !animated, historyTimer != nil { slideHistory(animated: false) }
+            return
+        }
+        historyOpen = open
+        updateHistoryButton()
+        slideHistory(animated: animated)
+    }
+
+    private func updateHistoryButton() {
+        let label = historyOpen ? "Close recent playouts" : "Recent playouts"
+        history.image = NSImage(systemSymbolName: historyOpen ? "xmark" : "clock.arrow.circlepath",
+                                accessibilityDescription: label)
+        history.toolTip = label
+        history.setAccessibilityLabel(label)
+    }
+
+    /// Move both windows from one timer so the tab stays attached to the drawer. The tab can still
+    /// be resized on the way because every resize keeps its current right edge.
+    private func slideHistory(animated: Bool) {
+        historyTimer?.invalidate()
+        historyTimer = nil
+        let start = historyReach, end = historyOpen ? PlayoutDrawer.size.width : 0
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            finishHistorySlide(at: end)
+            return
+        }
+        let began = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let progress = (CACurrentMediaTime() - began) / 0.24
+                guard progress < 1 else {
+                    self.finishHistorySlide(at: end)
+                    return
+                }
+                self.placeHistory(reach: (start + (end - start) * (1 - pow(1 - progress, 3))).rounded())
+            }
+        }
+        historyTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func finishHistorySlide(at reach: CGFloat) {
+        historyTimer?.invalidate()
+        historyTimer = nil
+        placeHistory(reach: reach)
+        historyDrawer.invalidateShadow()
+        // The tab may have moved out from under a pointer that is standing still.
+        if hovered, !frame.contains(NSEvent.mouseLocation) { setHovered(false) }
+    }
+
+    private func placeHistory(reach: CGFloat) {
+        historyReach = reach
+        guard let visible = NSScreen.screens.first?.visibleFrame else { return }
+        setFrameOrigin(NSPoint(x: visible.maxX - reach - frame.width, y: frame.minY))
+        guard reach > 0 else {
+            historyDrawer.orderOut(nil)
+            return
+        }
+        let height = PlayoutDrawer.size.height
+        historyDrawer.setFrame(NSRect(x: visible.maxX - reach, y: visible.maxY - Self.historyTopMargin - height,
+                                      width: reach, height: height), display: true)
+        if !historyDrawer.isVisible { historyDrawer.orderFrontRegardless() }
+    }
+
     @objc private func toggleMacOnly() {
         guard hovered else { return }
         listener.macOnly.toggle()
@@ -228,6 +323,7 @@ import QuartzCore
     // immediately without requiring a hover or activating the window.
     func setMinimized(_ value: Bool) {
         guard minimized != value else { return }
+        setHistoryOpen(false, animated: false)
         clearHover()
         minimized = value
         strip.setHovered(false)
@@ -247,6 +343,7 @@ import QuartzCore
 
     @objc private func minimizeTab() {
         guard hovered, !minimized else { return }
+        setHistoryOpen(false)
         clearHover()
         strip.setHovered(false)
         minimized = true
@@ -350,18 +447,22 @@ import QuartzCore
         CATransaction.commit()
     }
 
-    /// Keep the waveform fixed while the playback control grows up and hover controls grow down.
-    private func resize(to size: NSSize, showSkip: Bool = false) {
+    /// Keep the waveform fixed while playback and history controls grow up and hover controls grow down.
+    private func resize(to size: NSSize, showSkip: Bool = false, showHistory: Bool = false) {
         // The thread button can make the playback row wider than the row below it.
         let width = showSkip ? max(size.width, topDrawer.frame.width) : size.width
-        guard lowerTab.frame.size != size || topDrawer.isHidden == showSkip || frame.width != width else { return }
+        guard lowerTab.frame.size != size || topDrawer.isHidden == showSkip
+                || historyCell.isHidden == showHistory || frame.width != width else { return }
         let anchor = frame.minY + lowerTab.frame.height
         lowerTab.frame = NSRect(origin: NSPoint(x: width - size.width, y: 0), size: size)
         topDrawer.isHidden = !showSkip
         topDrawer.setFrameOrigin(NSPoint(x: width - topDrawer.frame.width, y: size.height))
+        let top = size.height + (showSkip ? skip.frame.height : 0)
+        historyCell.isHidden = !showHistory
+        historyCell.setFrameOrigin(NSPoint(x: width - historyCell.frame.width, y: top))
         strip.setFrameOrigin(NSPoint(x: width - strip.frame.width, y: size.height - strip.frame.height))
         setFrame(NSRect(x: frame.maxX - width, y: anchor - size.height,
-                        width: width, height: size.height + (showSkip ? skip.frame.height : 0)), display: true)
+                        width: width, height: top + (showHistory ? historyCell.frame.height : 0)), display: true)
     }
 
     private func resizeStrip(hovered: Bool) {
@@ -375,14 +476,14 @@ import QuartzCore
             size.width += Self.minimizerReach
             size.height += controls.frame.height
         }
-        resize(to: size, showSkip: playing)
+        resize(to: size, showSkip: playing, showHistory: expanded || historyOpen)
     }
 
     private func placeDrawer(open: Bool) {
         controls.setFrameOrigin(NSPoint(x: 0, y: open ? 0 : controls.frame.height))
         minimizer.setFrameOrigin(NSPoint(x: open ? 0 : minimizer.frame.width, y: 0))
         if !open {
-            for view in [controls, minimizer] { view.layer?.removeAllAnimations() }
+            for view in [controls, minimizer, history] { view.layer?.removeAllAnimations() }
         }
     }
 
@@ -412,6 +513,7 @@ import QuartzCore
         }
         button.setHovered(inside)
         guard speaker.isEnabled else { return }
+        let historyShown = !historyCell.isHidden && history.layer?.animation(forKey: "transform.translation.y") == nil
         if inside {
             resizeDrawer(true)
             placeDrawer(open: true)
@@ -419,6 +521,11 @@ import QuartzCore
         // The buttons stay in place until they have slid back behind the waveform.
         let height = controls.frame.height, width = minimizer.frame.width
         slide(controls, "y", from: inside ? height : 0, to: inside ? 0 : height, duration: 0.15, timing: .easeOut)
+        // The close button must not move while the playout drawer is open.
+        if !historyOpen, !(inside && historyShown) {
+            slide(history, "y", from: inside ? -history.frame.height : 0, to: inside ? 0 : -history.frame.height,
+                  duration: 0.15, timing: .easeOut)
+        }
         slide(minimizer, "x", from: inside ? width : 0, to: inside ? 0 : width, duration: 0.15, timing: .easeOut) { [weak self] in
             guard let self, self.showing, self.hovered == inside, !self.minimized else { return }
             // Give the desktop its hit area back once the drawer has slid away.
@@ -450,7 +557,8 @@ import QuartzCore
         let row = NSRect(x: hovered ? lowerTab.frame.minX : left, y: lowerTab.frame.height - size.height,
                          width: hovered ? lowerTab.frame.width : size.width, height: size.height)
         let bottom = hovered ? 0 : row.minY
-        let column = NSRect(x: left, y: bottom, width: size.width, height: frame.height - bottom)
+        let top = frame.height - (hovered || historyOpen || historyCell.isHidden ? 0 : historyCell.frame.height)
+        let column = NSRect(x: left, y: bottom, width: size.width, height: top - bottom)
         let overPlayback = !topDrawer.isHidden && NSMouseInRect(point, topDrawer.frame, false)
         setHovered(overPlayback || NSMouseInRect(point, row, false) || NSMouseInRect(point, column, false))
     }
@@ -474,13 +582,16 @@ import QuartzCore
 
     func setShown(_ show: Bool) {
         if show, let visible = NSScreen.screens.first?.visibleFrame {
-            setFrameOrigin(NSPoint(x: visible.maxX - frame.width, y: visible.maxY - lowerTab.frame.height - 96))
+            setFrameOrigin(NSPoint(x: visible.maxX - historyReach - frame.width,
+                                   y: visible.maxY - lowerTab.frame.height - Self.topMargin))
+            if historyOpen { placeHistory(reach: historyReach) }
             if !isVisible { orderFrontRegardless() }
         }
         guard showing != show else { return }
         showing = show
         ignoresMouseEvents = !show
         if !show {
+            setHistoryOpen(false)
             clearHover()
             button.setHovered(false)
             strip.setHovered(false)

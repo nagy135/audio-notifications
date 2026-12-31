@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Match the phone's thread colors, with darker inks on light backgrounds.
-private func ink(_ index: Int?, _ scheme: ColorScheme) -> Color {
+func ink(_ index: Int?, _ scheme: ColorScheme) -> Color {
     guard let index else { return .secondary }
     let palette = scheme == .dark
         ? [0xb7f36b, 0x86c5ff, 0xbeaff6, 0x83d5c6, 0xefbd83, 0xf7a9c5]

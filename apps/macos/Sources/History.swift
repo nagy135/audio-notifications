@@ -29,6 +29,15 @@ struct HistoryMessage: Identifiable {
         projectName = message.projectName
     }
 
+    /// Number threads by first appearance so each keeps its color as messages arrive.
+    static func threadColors(_ newestFirst: [Self]) -> [String: Int] {
+        var colors = [String: Int]()
+        for message in newestFirst.reversed() {
+            if let id = message.threadId, colors[id] == nil { colors[id] = colors.count }
+        }
+        return colors
+    }
+
     init(row: OpaquePointer) {
         func string(_ i: Int32) -> String? {
             guard let bytes = sqlite3_column_text(row, i) else { return nil }
@@ -60,11 +69,10 @@ struct HistoryDay: Identifiable {
 
     static func timeline(_ newestFirst: [HistoryMessage], query: String, mode: HistoryMode, calendar: Calendar = .current) -> [Self] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        var colors = [String: Int]()
+        let colors = HistoryMessage.threadColors(newestFirst)
         var projects = [String: HistoryMessage]()
         for message in newestFirst.reversed() {
             if let id = message.threadId, message.projectName != nil { projects[id] = message }
-            if let id = message.threadId, colors[id] == nil { colors[id] = colors.count }
         }
         // First appearance in reverse receipt order determines the group's position.
         var days = [Date: HistoryDay]()

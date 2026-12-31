@@ -9,6 +9,19 @@ import Foundation
     @Published private var waitingForMicrophone = false
     var activity: String { waitingForMicrophone ? "Paused · Microphone in use" : playbackActivity }
     @Published private(set) var messages = [HistoryMessage]()
+    static let playoutLimit = 5
+    /// The newest messages spoken on this Mac, including the one playing now. Skipped messages and
+    /// silent copies stay out. Receipts are saved before `active` changes, which refreshes the views.
+    var playouts: [HistoryMessage] {
+        let spoken = receipts?.spokenIDs ?? []
+        let colors = HistoryMessage.threadColors(messages)
+        return messages.lazy.filter { $0.id == self.active?.id || spoken.contains($0.id) }
+            .prefix(Self.playoutLimit).map { message in
+                var message = message
+                message.colorIndex = message.threadId.flatMap { colors[$0] }
+                return message
+            }
+    }
     @Published private(set) var replayID: String?
     @Published private(set) var replayError = ""
     @Published private(set) var historyError = ""
